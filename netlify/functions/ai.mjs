@@ -4,7 +4,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { store, json, preflight, CORS, riyadh } from '../lib/core.mjs';
 
 const MODEL = process.env.AI_MODEL || 'claude-opus-5-5';
-const DAILY = +(process.env.AI_DAILY || 80);       // سقف الأسئلة باليوم عشان ما يخلص رصيد Netlify
+const DAILY = +(process.env.AI_DAILY || 20);       // سقف الأسئلة باليوم عشان ما يخلص رصيد Netlify
 const MAX_IMG = 4, MAX_IMG_B64 = 2_200_000, MAX_CTX = 60_000;
 
 const SYS_CHAT = `أنت «مساعد محفظتي»، مساعد ذكي داخل تطبيق «محفظتي 1» لمتابعة الأسهم السعودية (تداول).
