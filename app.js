@@ -1216,6 +1216,7 @@ function simpleStep(s, i) {
     ${stepDetails(s)}
     ${btns ? `<div class="s-btns">${btns}</div>` : ''}
     ${s.exit ? `<button class="linkbtn" data-act="keep-holding" data-code="${s.code}">ما أبي أبيعه</button>` : ''}
+    ${askBtn(`اشرح لي الخطوة رقم ${i + 1} («${strip(P.title)}») بكلام بسيط: ليش أسويها، وكيف أنفذها بالضبط في الأهلي تداول؟`)}
   </article>`;
 }
 const PLAIN_CL = ['سعرها معقول مقارنة بشبيهاتها', 'تربح كويس من فلوس مساهمينها', 'أرباحها تزيد', 'ديونها قليلة', 'توزع أرباح وتقدر تستمر فيها', 'سعرها صاعد على المدى الطويل', 'المحللين يتوقعون لها صعود'];
@@ -1331,7 +1332,7 @@ function simpleIntro(c) {
 }
 function vToday() {
   const c = calc(), P = S.plan, ses = session();
-  if (!S.holdings.length && !S.cash) return `<section class="s-head"><h2>أهلاً 👋</h2><div class="s-sub">أول شي نحمّل محفظتك.</div></section>${vaultCard()}`;
+  if (!S.holdings.length && !S.cash) return `<section class="s-head"><h2>أهلاً 👋</h2><div class="s-sub">أول شي نحمّل محفظتك. أسهل طريقة: صوّرها.</div></section>${scanCard()}<div class="s-sub or">أو</div>${vaultCard()}<button class="btn block" data-act="ai">🤖 عندي سؤال قبل</button>`;
   const hr = new Date(Date.now() + 3 * 3600e3).getUTCHours();
   const top = moneyCard(c, `${hr < 12 ? 'صباح الخير' : 'مساء الخير'} · فلوسك كلها`);
   if (!P.approved) return moveCard() + top + firedCard() + alertsEntry() + marketCard(false) + simpleIntro(c);
@@ -1352,10 +1353,11 @@ function vToday() {
 }
 function vMoney() {
   const c = calc(), P = S.plan;
-  if (!S.holdings.length && !S.cash) return vaultCard();
+  if (!S.holdings.length && !S.cash) return scanCard() + vaultCard();
   const role = (h) => !P.approved ? null : h.spec ? ['warn', 'مضاربة'] : P.basket.includes(h.code) ? ['gain', 'نجمع فيه'] : h.keep ? ['warn', 'تركته'] : ['loss', 'بنبيعه'];
   const live = session().live; const scr = P.approved ? coreScreen() : [];
   return `${moneyCard(c, 'فلوسك كلها')}
+    ${scanCard()}
     <div class="s-cards">
       <div class="s-card s-cash"><div><b>💵 كاش جاهز</b><div class="s-sub">فلوس في حسابك ما استخدمناها للحين</div></div><div class="s-amt">${fmt(S.cash, 0)}</div></div>
       ${c.H.sort((a, b) => b.value - a.value).map((h) => { const r = role(h); const E = P.exits?.[h.code];
@@ -1401,7 +1403,8 @@ function shHold(st) {
     </div>
     <div class="s-card"><b>🧠 رأيي فيه</b>${plainAnalysis(code, false)}</div>
     ${exitCard(code)}${timingCard(code)}
-    <button class="btn pri block" data-act="alert" data-code="${code}">🔔 نبّهني على سعر ${(S.alerts || []).filter((a) => a.code === code && !a.firedAt).length ? `(${num((S.alerts || []).filter((a) => a.code === code && !a.firedAt).length)})` : ''}</button>
+    <button class="btn pri block" data-act="ai-q" data-q="${esc(`حدثني عن ${q.n || code} (${code}) بكلام بسيط: وش وضعها، وش الإيجابي والسلبي فيها، ووش الخطة فيها بالنسبة لي؟`)}">🤖 اسأل المساعد عن ${esc(q.n || code)}</button>
+    <button class="btn block" data-act="alert" data-code="${code}">🔔 نبّهني على سعر ${(S.alerts || []).filter((a) => a.code === code && !a.firedAt).length ? `(${num((S.alerts || []).filter((a) => a.code === code && !a.firedAt).length)})` : ''}</button>
     <div class="two">${watched ? `<button class="btn" data-act="watch-del" data-code="${code}">شيله من المراقبة</button>` : `<button class="btn" data-act="watch-add" data-code="${code}">👀 راقبه</button>`}<button class="btn ghost" data-act="close">إغلاق</button></div>`;
 }
 function vHelp() {
@@ -1428,6 +1431,7 @@ function vHelp() {
     ['السلة', 'الشركات الخمس اللي نجمع فيها فلوسك شوي شوي.'],
   ];
   return `<section class="s-head"><h2>مساعدة</h2><div class="s-sub">كل اللي تحتاجه بكلام بسيط.</div></section>
+    <button class="s-card scan-cta" data-act="ai">🤖 <div><b>اسأل المساعد أي سؤال</b><div class="s-sub">يعرف محفظتك وخطواتك، ويشرح لك كأنك أول مرة تسمع عن الأسهم</div></div></button>
     <details class="s-acc" open><summary>كيف أحط طلب في الأهلي تداول؟</summary>
       <ol class="s-ol"><li>افتح تطبيق الأهلي تداول وادخل «منصة التداول».</li><li>انزل لنموذج الأمر تحت الشاشة.</li><li>انقل الأرقام من «محفظتي 1» زي المثال تحت بالضبط.</li><li>اضغط «إرسال» وأكّد.</li><li>ارجع لـ«محفظتي 1» واضغط «✓ سويتها».</li></ol>
       <div class="s-sub">مثال:</div>${orderForm(ex)}</details>
@@ -1734,6 +1738,7 @@ function stepCard(s, i) {
     ${s.kind === 'order' ? howTo(s) : ''}
     ${btns ? `<div class="actions">${btns}</div>` : ''}
     ${s.exit ? `<button class="linkbtn" data-act="keep-holding" data-code="${s.code}">ما أبي أبيعه، طلّعه من الخطة</button>` : ''}
+    ${askBtn(`اشرح لي الخطوة رقم ${i + 1} («${strip(s.title)}»): ليش، وكيف أنفذها؟`)}
   </article>`;
 }
 
@@ -1990,6 +1995,8 @@ function renderSheet() {
   else if (st.type === 'alerts') b.innerHTML = shAlerts(st);
   else if (st.type === 'al-pick') b.innerHTML = shPickAlert(st);
   else if (st.type === 'widget') b.innerHTML = shWidget(st);
+  else if (st.type === 'ai') b.innerHTML = shAI(st);
+  else if (st.type === 'scan') b.innerHTML = shScan(st);
 }
 
 function shDetail(st) {
@@ -2103,6 +2110,8 @@ function shSettings(st) {
   <div class="s-card"><b>${simple ? 'أنت على الوضع البسيط' : 'أنت على الوضع المتقدم'}</b><div class="s-sub">${simple ? 'المتقدم فيه التحليل الكامل والرسومات وكل أسهم السوق.' : 'البسيط فيه خطواتك بس، بدون مصطلحات.'}</div>
     <button class="btn block" data-act="${simple ? 'mode-adv' : 'mode-simple'}">${simple ? 'افتح الوضع المتقدم' : 'ارجع للوضع البسيط'}</button></div>
   <button class="btn pri block" data-act="alerts">🔔 التنبيهات والمحرك والودجيت</button>
+  <button class="btn block" data-act="scan">📷 حدّث محفظتي من صورة</button>
+  <form class="form" id="aiPassForm" autocomplete="off"><label class="field">رمز المساعد (بس لو حطيت AI_PASS في Netlify)<input id="f-aipass" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(aiPass())}"></label><button class="btn block" type="submit">حفظ الرمز</button></form>
   <form class="form" id="cashForm"><label class="field">السيولة النقدية (ريال)<input id="f-cash" class="n" inputmode="decimal" value="${S.cash ?? ''}"></label>
     <button class="btn pri block" type="submit">حفظ السيولة</button></form>
   ${S.plan?.approved ? `<div class="s-card"><b>🎲 المضاربة: ${S.plan.spec?.on ? `مفعّلة (${num(fmt(S.plan.spec.budget, 0))} ريال)` : 'موقفة'}</b>
@@ -2395,5 +2404,224 @@ async function boot() {
     navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.open) openStock(e.data.open); });
   }
 }
+/* ───────── المساعد الذكي (Claude عن طريق Netlify) + قراءة صورة المحفظة ───────── */
+const CHAT_KEY = 'mahfazti.chat';
+let CHAT = (() => { try { return JSON.parse(localStorage.getItem(CHAT_KEY)) || []; } catch { return []; } })();
+let chatBusy = false, chatImgs = [];
+const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(CHAT.slice(-30).map((m) => ({ role: m.role, text: m.text, img: m.images?.length || m.img || 0 })))); } catch {} };
+const aiPass = () => { try { return localStorage.getItem('mahfazti.aipass') || ''; } catch { return ''; } };
+const aiUrl = () => apiBase() ? apiBase() + '/api/ai' : '';
+
+// نصغّر الصورة قبل الإرسال (أسرع وأرخص)
+function shrinkImg(file, max = 1600) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file); const im = new Image();
+    im.onload = () => { const k = Math.min(1, max / Math.max(im.width, im.height)); const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.85)); };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('img')); }; im.src = url;
+  });
+}
+function pickImages(multi) {
+  return new Promise((res) => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = !!multi;
+    i.onchange = async () => { const fs = [...(i.files || [])].slice(0, 4); const out = []; for (const f of fs) { try { out.push(await shrinkImg(f)); } catch {} } res(out); };
+    i.click(); });
+}
+
+// كل اللي يعرفه التطبيق الحين، نرسله للمساعد عشان يجاوب على محفظتك أنت
+function aiContext() {
+  const c = calc(), P = S.plan, ses = session();
+  const L = [];
+  const now = new Date(Date.now() + 3 * 3600e3);
+  L.push(`# الوقت: ${AR_DAYS[now.getUTCDay()]} ${now.toISOString().slice(0, 16).replace('T', ' ')} بتوقيت الرياض. السوق ${marketOpen() ? 'مفتوح الحين' : 'مقفل الحين'} (التداول الأحد-الخميس ١٠:٠٠-٣:٠٠). ${ses.live ? 'جلسة اليوم' : 'الجلسة الجاية'}: ${ses.label}.`);
+  L.push(`# الشاشة اللي هو فيها: ${view}${sheetState?.code ? ' · فاتح سهم ' + sheetState.code : ''}. الوضع: ${simple ? 'بسيط' : 'متقدم'}.`);
+  const t = Q('TASI'), td = dayChg(t);
+  if (t) L.push(`# السوق: تاسي ${fmt(t.p)} (${td ? sgnRaw(td.pct) + '%' : '—'} آخر جلسة).`);
+  if (NOTES.market) L.push(`ملخص المحلل (${NOTES.updated || ''}): ${NOTES.market}`);
+  L.push(`\n# محفظته: الإجمالي ${fmt(c.total, 0)} ريال، منها كاش ${fmt(S.cash, 0)} ريال. ربح/خسارة الأسهم: ${fmt(c.pnl, 0)} ريال (${c.pnlPct == null ? '—' : sgnRaw(c.pnlPct, 1) + '%'}). توزيعات متوقعة بالسنة ~${fmt(c.income, 0)}.`);
+  for (const h of c.H) {
+    const role = !P.approved ? '' : h.spec ? 'مضاربة' : P.basket.includes(h.code) ? 'من السلة (نجمع فيه)' : h.keep ? 'تركه برا الخطة' : 'الخطة تبيعه بهدوء';
+    const E = P.exits?.[h.code];
+    L.push(`- ${nameOf(h)} (${h.code}): ${h.qty} سهم، متوسط شراه ${fmt(h.cost)}، السعر ${fmt(h.p)}، القيمة ${fmt(h.value, 0)}، ${h.pnl >= 0 ? 'ربح' : 'خسارة'} ${fmt(Math.abs(h.pnl), 0)} (${h.pnlPct == null ? '—' : sgnRaw(h.pnlPct, 1) + '%'})، اليوم ${h.dayPct == null ? '—' : sgnRaw(h.dayPct, 1) + '%'}${role ? '، دوره: ' + role : ''}${E ? `، معروض للبيع بـ ${fmt(E.sellAt)} ونطلع لو نزل تحت ${fmt(E.floor)}` : ''}${h.stop != null ? '، حد الأمان ' + fmt(h.stop) : ''}.`);
+  }
+  if (!c.H.length) L.push('- ما عنده أسهم مسجلة في التطبيق.');
+  L.push(`\n# الخطة: ${P.approved ? `مفعّلة من ${P.approved}. السلة (يشتري منها كل شهر بالتدريج على ${P.months} أشهر ويخلي ${Math.round(P.buffer * 100)}٪ كاش): ${P.basket.map((x) => (Q(x)?.n || x) + ' ' + x).join('، ')}.` : 'ما وافق على الخطة للحين (يشوف شرحها في «اليوم» ويضغط «تمام، ابدأ»).'}${specOn() ? ` المضاربة مفعّلة بـ ${fmt(S.plan.spec.budget, 0)} ريال.` : ''}`);
+  if (P.approved) {
+    let steps = []; try { steps = planSteps(c); } catch {}
+    L.push(`# خطوات ${ses.live ? 'اليوم' : 'الجلسة الجاية'} في التطبيق (${steps.length}):`);
+    steps.forEach((s, i) => { const p = s.plain || s; L.push(`${i + 1}. ${strip(p.title)}${s.kind === 'order' ? ` — ${s.side === 'buy' ? 'شراء' : 'بيع'} ${s.qty} سهم من ${Q(s.code)?.n || s.code} (${s.code}) بسعر محدد ${fmt(s.price)}` : ''}. ليش: ${strip(p.why)}`); });
+  }
+  if (S.watch.length) L.push(`# يراقب: ${S.watch.map((w) => (Q(w.code)?.n || w.code) + ' ' + w.code).join('، ')}`);
+  const al = (S.alerts || []).filter((a) => !a.firedAt);
+  if (al.length) L.push(`# تنبيهات أسعار: ${al.map((a) => `${a.code} ${a.op} ${a.price}`).join('، ')}`);
+  // تحليل الأسهم اللي تهمه
+  const codes = [...new Set([sheetState?.code, ...c.H.map((h) => h.code), ...(P.basket || []), ...S.watch.map((w) => w.code)].filter(Boolean))];
+  L.push('\n# تحليل الأسهم (من ملاحظات المحلل اليومية + أرقام السوق):');
+  for (const code of codes.slice(0, 16)) {
+    const q = Q(code), n = NOTES.notes?.[code];
+    const parts = [`## ${q?.n || code} (${code}) — ${TICK.find((x) => x.code === code)?.sector || ''}`];
+    if (q) parts.push(`السعر ${fmt(q.p)}، أعلى/أدنى سنة ${fmt(q.h52)}/${fmt(q.l52)}، شهر ${perf(q, 21) == null ? '—' : perf(q, 21).toFixed(1) + '%'}، ٣ أشهر ${perf(q, 63) == null ? '—' : perf(q, 63).toFixed(1) + '%'}${q.div ? `، توزيع سنوي ${fmt(q.div)} (${(q.div / q.p * 100).toFixed(1)}%)` : ''}${q.pe ? '، مكرر الربحية ' + fmt(q.pe, 1) : ''}.`);
+    if (n) parts.push(`الأساسيات: ${n.fund}. ${n.text}${n.bull?.length ? ' | يدعمه: ' + n.bull.join('؛ ') : ''}${n.bear?.length ? ' | يخوّف: ' + n.bear.join('؛ ') : ''}${n.watch ? ' | نراقب: ' + n.watch : ''}`);
+    L.push(parts.join('\n'));
+  }
+  return L.join('\n');
+}
+function strip(h) { const d = document.createElement('div'); d.innerHTML = String(h ?? ''); return d.textContent.replace(/\s+/g, ' ').trim(); }
+
+// تنسيق بسيط للرد: **عريض**، نقاط، وأسطر
+function mdLite(t) {
+  return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^#{1,4}\s*(.+)$/gm, '<b>$1</b>')
+    .replace(/^\s*[-•*]\s+/gm, '• ').replace(/\n/g, '<br>');
+}
+function chatChips() {
+  const st = sheetState?.about;
+  if (st) return [];
+  const base = S.plan?.approved ? ['وش أسوي اليوم بالضبط؟', 'كيف حال محفظتي؟ اشرح لي بسهولة'] : ['اشرح لي الخطة كأني ما أعرف شي', 'كيف حال محفظتي؟'];
+  return [...base, 'وش يعني توزيعات؟', 'كيف أشتري سهم في الأهلي تداول؟', 'ليش السوق نازل/طالع اليوم؟'];
+}
+function shAI(st) {
+  const off = !aiUrl();
+  return `<div class="sh-h"><div><h2>🤖 مساعدك</h2><div class="s-sub">اسألني أي شي عن محفظتك أو خطواتك أو الأسهم</div></div><button class="btn ghost" data-act="close">إغلاق</button></div>
+    ${off ? `<div class="s-warn">المساعد يشتغل من نسخة التطبيق على Netlify. افتح التطبيق من رابط Netlify، أو حط رابط المحرك من ⚙️ ← التنبيهات والمحرك.</div>` : ''}
+    <div class="chat" id="chatLog">${CHAT.length ? CHAT.map(bubble).join('') : `<div class="chat-empty">أهلاً 👋 أنا هنا أشرح لك كل خطوة بكلام بسيط. اختر سؤال أو اكتب سؤالك.</div>`}</div>
+    <div class="chips wrap chat-chips">${chatChips().map((q) => `<button class="chip" data-act="ai-q" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <div class="chat-imgs" id="chatImgs">${chatImgs.map((d, i) => `<span><img src="${d}" alt=""><button data-act="ai-img-del" data-i="${i}" aria-label="شيل الصورة">×</button></span>`).join('')}</div>
+    <form class="chat-in" id="chatForm" autocomplete="off">
+      <button type="button" class="icon-btn" data-act="ai-attach" aria-label="أرفق صورة">📷</button>
+      <textarea id="chatText" rows="1" placeholder="اكتب سؤالك…" ${off ? 'disabled' : ''}></textarea>
+      <button class="btn pri" type="submit" ${off ? 'disabled' : ''}>إرسال</button>
+    </form>
+    ${CHAT.length ? '<button class="linkbtn" data-act="ai-clear">ابدأ محادثة جديدة</button>' : ''}`;
+}
+function bubble(m) {
+  return `<div class="bub ${m.role === 'user' ? 'me' : 'ai'}">${m.img || m.images?.length ? `<div class="s-sub">📷 ${num(m.img || m.images.length)} صورة</div>` : ''}${m.role === 'user' ? esc(m.text).replace(/\n/g, '<br>') : mdLite(m.text) || '<span class="spin"></span> أفكر…'}</div>`;
+}
+function openAI(q) {
+  openSheet({ type: 'ai' });
+  scrollChat();
+  if (q) askAI(q);
+}
+function scrollChat() { const l = $('#chatLog'); if (l) l.scrollTop = l.scrollHeight; const sh = $('#sheet'); if (sh) sh.scrollTop = sh.scrollHeight; }
+
+async function aiFetch(payload, onText) {
+  const r = await fetch(aiUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, pass: aiPass() }) });
+  if (!r.ok) { let m = ''; try { m = (await r.json()).msg; } catch {} throw new Error(m || 'المساعد ما رد (' + r.status + ')'); }
+  const rd = r.body.getReader(), dec = new TextDecoder(); let all = '';
+  for (;;) { const { done, value } = await rd.read(); if (done) break; all += dec.decode(value, { stream: true }); onText && onText(all); }
+  return all;
+}
+async function askAI(text) {
+  text = String(text || '').trim();
+  if (chatBusy || (!text && !chatImgs.length)) return;
+  if (!aiUrl()) return toast('المساعد يحتاج نسخة Netlify');
+  chatBusy = true;
+  CHAT.push({ role: 'user', text: text || 'وش تشوف في الصورة؟', images: chatImgs }); chatImgs = [];
+  const me = { role: 'assistant', text: '' }; CHAT.push(me);
+  if (sheetState?.type === 'ai') { renderSheet(); scrollChat(); }
+  const send = CHAT.slice(0, -1).slice(-14).map((m) => ({ role: m.role, text: m.text, images: m.images }));
+  const upd = () => { const bs = document.querySelectorAll('#chatLog .bub'); const el = bs[bs.length - 1]; if (el && sheetState?.type === 'ai') { el.innerHTML = mdLite(me.text) || '<span class="spin"></span> أفكر…'; scrollChat(); } };
+  try {
+    await aiFetch({ mode: 'chat', messages: send, context: aiContext() }, (all) => {
+      const searching = all.includes('\u0001'); me.text = all.replace(/\u0001/g, ''); if (!me.text && searching) me.text = '🔎 أدوّر على آخر الأخبار…'; upd(); });
+    if (!me.text.trim()) me.text = 'ما وصلني رد، جرّب مرة ثانية.';
+  } catch (e) { me.text = '⚠️ ' + e.message; }
+  chatBusy = false; upd();
+  CHAT.forEach((m) => { if (m.images) { m.img = m.images.length; delete m.images; } }); // ما نخزن الصور
+  saveChat();
+}
+
+/* قراءة صورة المحفظة */
+function shScan(st) {
+  if (st.stage === 'busy') return `<div class="sh-h"><h2>📷 أقرا صورتك…</h2></div><div class="s-calm"><div class="s-big"><span class="spin"></span></div><b>لحظات</b><div>المساعد يقرا أسهمك وكمياتها من الصورة.</div></div>`;
+  if (st.stage === 'review') {
+    const rows = st.rows;
+    return `<div class="sh-h"><div><h2>تأكد من اللي قريته</h2><div class="s-sub">صحّح أي رقم غلط، وبعدها اضغط «حدّث محفظتي»</div></div></div>
+      ${st.warnings?.length ? `<div class="s-warn">${st.warnings.map(esc).join('<br>')}</div>` : ''}
+      ${rows.length ? rows.map((r, i) => `<div class="s-card scan-row ${r.on ? '' : 'off'}">
+        <label class="scan-top"><input type="checkbox" data-i="${i}" class="scan-on" ${r.on ? 'checked' : ''}><b>${esc(Q(r.code)?.n || r.name || 'ما عرفته')}</b><span class="code">${r.code || '؟'}</span>
+          <span class="vchip ${r.tag[0]}">${r.tag[1]}</span></label>
+        <div class="two">
+          <label class="field">الكمية<input class="n scan-qty" data-i="${i}" inputmode="decimal" value="${r.qty ?? ''}"></label>
+          <label class="field">متوسط سعر الشراء<input class="n scan-cost" data-i="${i}" inputmode="decimal" value="${r.cost ?? ''}"></label>
+        </div>
+        ${!r.code ? `<label class="field">رمز الشركة (٤ أرقام)<input class="n scan-code" data-i="${i}" inputmode="numeric" value=""></label>` : ''}
+      </div>`).join('') : '<div class="s-warn">ما لقيت أسهم في الصورة. جرّب صورة أوضح لصفحة «المحفظة» أو «موجودات المحفظة».</div>'}
+      ${st.gone.length ? `<label class="s-card scan-top"><input type="checkbox" id="scanDrop" ${st.drop ? 'checked' : ''}> بعت هذي؟ علّم هنا وأشيلها (مو ظاهرة في الصورة): ${st.gone.map((h) => esc(nameOf(h))).join('، ')}</label>` : ''}
+      <label class="field">الكاش (السيولة) بالريال${st.cashSeen ? ' — قريته من الصورة' : ' — ما لقيته، اتركه زي ما هو أو اكتبه'}<input id="scanCash" class="n" inputmode="decimal" value="${st.cash ?? S.cash ?? ''}"></label>
+      <button class="btn pri block big" data-act="scan-apply">✓ حدّث محفظتي</button>
+      <div class="two"><button class="btn" data-act="scan-start">صورة ثانية</button><button class="btn ghost" data-act="close">إلغاء</button></div>`;
+  }
+  return `<div class="sh-h"><h2>📷 حدّث محفظتك من صورة</h2><button class="btn ghost" data-act="close">إغلاق</button></div>
+    <ol class="s-ol"><li>افتح تطبيق الأهلي تداول ← «المحفظة» (أو «موجودات المحفظة»).</li><li>خذ لقطة شاشة (سكرين شوت) تبين أسماء الأسهم والكمية ومتوسط التكلفة. لو ما تكفي وحدة، خذ أكثر من صورة.</li><li>ارجع هنا واضغط الزر تحت واختر الصور.</li></ol>
+    <div class="s-sub">المساعد يقرا الأرقام، وأنت تتأكد منها قبل ما تتحدث محفظتك. الصورة ما تنحفظ في أي مكان.</div>
+    ${st.err ? `<div class="s-warn">⚠️ ${esc(st.err)}</div>` : ''}
+    ${aiUrl() ? '<button class="btn pri block big" data-act="scan-start">اختر الصور</button>' : '<div class="s-warn">قراءة الصور تشتغل من نسخة التطبيق على Netlify.</div>'}`;
+}
+async function scanStart() {
+  const imgs = await pickImages(true); if (!imgs.length) return;
+  openSheet({ type: 'scan', stage: 'busy' });
+  try {
+    const raw = await aiFetch({ mode: 'scan', images: imgs, tickers: TICK.map((t) => t.code + ': ' + t.name).join('\n') });
+    const m = raw.match(/\{[\s\S]*\}/); if (!m) throw new Error('ما قدرت أقرا الصورة. جرّب صورة أوضح.');
+    const d = JSON.parse(m[0]);
+    const seen = new Set();
+    const rows = (d.holdings || []).map((x) => {
+      const code = /^\d{4}$/.test(String(x.code || '')) ? String(x.code) : null;
+      const old = code && S.holdings.find((h) => h.code === code); if (code) seen.add(code);
+      const qty = N(x.qty), cost = N(x.cost);
+      const tag = !code ? ['loss', 'تأكد من الرمز'] : !old ? ['gain', 'جديد'] : old.qty !== qty || Math.abs((old.cost || 0) - (cost || 0)) > 0.005 ? ['warn', 'تغيّر'] : ['flat', 'نفسه'];
+      return { code, name: x.name, qty, cost, on: !!code && qty > 0, tag };
+    });
+    const gone = S.holdings.filter((h) => !seen.has(h.code));
+    openSheet({ type: 'scan', stage: 'review', rows, gone, drop: false, cash: N(d.cash), cashSeen: N(d.cash) != null, warnings: d.warnings || [] });
+  } catch (e) { openSheet({ type: 'scan', err: e.message }); }
+}
+function scanApply() {
+  const st = sheetState;
+  document.querySelectorAll('.scan-qty').forEach((el) => (st.rows[+el.dataset.i].qty = N(el.value)));
+  document.querySelectorAll('.scan-cost').forEach((el) => (st.rows[+el.dataset.i].cost = N(el.value)));
+  document.querySelectorAll('.scan-code').forEach((el) => { const v = el.value.trim(); if (/^\d{4}$/.test(v)) { st.rows[+el.dataset.i].code = v; st.rows[+el.dataset.i].on = true; } });
+  document.querySelectorAll('.scan-on').forEach((el) => (st.rows[+el.dataset.i].on = el.checked));
+  const drop = $('#scanDrop')?.checked;
+  const use = st.rows.filter((r) => r.on && r.code && r.qty > 0);
+  if (use.some((r) => r.cost == null)) return toast('اكتب متوسط سعر الشراء لكل سهم');
+  for (const r of use) {
+    const h = S.holdings.find((x) => x.code === r.code);
+    if (h) { h.qty = r.qty; h.cost = r.cost; } else S.holdings.push({ id: uid(), code: r.code, qty: r.qty, cost: r.cost, ...(Q(r.code) ? {} : { name: r.name }) });
+  }
+  if (drop) { const keep = new Set(use.map((r) => r.code)); S.holdings = S.holdings.filter((h) => keep.has(h.code) || !st.gone.some((g) => g.code === h.code)); }
+  const cash = N($('#scanCash')?.value); if (cash != null) S.cash = cash;
+  S.setAt = S.setAt || new Date().toISOString().slice(0, 10);
+  save(); closeSheet(); syncPlan(); render(); syncSoon(); toast(`تحدّثت محفظتك ✓ (${use.length} سهم)`);
+}
+function scanCard() {
+  return `<button class="s-card scan-cta" data-act="scan">📷 <div><b>حدّث محفظتك من صورة</b><div class="s-sub">صوّر محفظتك من الأهلي تداول، والمساعد يعبّي الأسهم والكميات عنك</div></div></button>`;
+}
+function askBtn(q, label = '🤖 ما فهمت؟ اسأل المساعد') { return `<button class="linkbtn ask-btn" data-act="ai-q" data-q="${esc(q)}">${label}</button>`; }
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-act]'); if (!t) return;
+  const a = t.dataset.act;
+  if (a === 'ai') { e.stopImmediatePropagation(); openAI(); }
+  else if (a === 'ai-q') { e.stopImmediatePropagation(); if (sheetState?.type !== 'ai') openSheet({ type: 'ai' }); askAI(t.dataset.q); }
+  else if (a === 'ai-attach') { pickImages(true).then((im) => { chatImgs = [...chatImgs, ...im].slice(0, 4); const keep = $('#chatText')?.value; renderSheet(); if (keep) $('#chatText').value = keep; }); }
+  else if (a === 'ai-img-del') { chatImgs.splice(+t.dataset.i, 1); renderSheet(); }
+  else if (a === 'ai-clear') { CHAT = []; saveChat(); renderSheet(); }
+  else if (a === 'scan') openSheet({ type: 'scan' });
+  else if (a === 'scan-start') scanStart();
+  else if (a === 'scan-apply') scanApply();
+}, true);
+document.addEventListener('submit', (e) => {
+  if (e.target.id === 'aiPassForm') { e.preventDefault(); e.stopImmediatePropagation(); try { localStorage.setItem('mahfazti.aipass', $('#f-aipass').value.trim()); } catch {} return toast('انحفظ رمز المساعد'); }
+  if (e.target.id !== 'chatForm') return; e.preventDefault(); e.stopImmediatePropagation();
+  const el = $('#chatText'); const v = el.value; el.value = ''; askAI(v);
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (e.target.id === 'chatText' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#chatForm').requestSubmit(); }
+});
+document.addEventListener('input', (e) => { if (e.target.id === 'chatText') { e.target.style.height = 'auto'; e.target.style.height = Math.min(140, e.target.scrollHeight) + 'px'; } });
+document.addEventListener('change', (e) => { if (e.target.classList.contains('scan-on')) e.target.closest('.scan-row')?.classList.toggle('off', !e.target.checked); });
+
+
 boot();
 })();
