@@ -38,7 +38,7 @@ let lastFetch = 0;
 let deferredInstall = null;
 
 function planDefaults() { return { approved: null, months: 4, buffer: 0.10, basket: [], basketAt: null, month: null, exits: {}, steps: {}, journal: [] }; }
-function blank() { return { cash: 0, holdings: [], watch: [], setAt: null, plan: planDefaults(), alerts: [], moveAlert: 5, api: '' }; }
+function blank() { return { cash: 0, holdings: [], watch: [], setAt: null, plan: planDefaults(), alerts: [], reminders: [], moveAlert: 5, api: '' }; }
 function load() {
   try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && Array.isArray(s.holdings)) { const o = Object.assign(blank(), s); o.plan = Object.assign(planDefaults(), s.plan || {}); return o; } } catch {}
   return blank();
@@ -355,29 +355,31 @@ function syncSoon() { clearTimeout(syncT); syncT = setTimeout(() => syncAlerts()
 async function syncAlerts(opt = {}) {
   if (!apiBase()) return null;
   const names = {}; for (const a of S.alerts || []) names[a.code] = Q(a.code)?.n || a.code;
-  const body = { id: devId(), alerts: S.alerts || [], move: S.moveAlert ?? 5, names,
+  const body = { id: devId(), alerts: S.alerts || [], rem: (S.reminders || []).filter((r) => !r.firedAt), move: S.moveAlert ?? 5, names,
     hold: S.holdings.map((h) => ({ code: h.code, n: Q(h.code)?.n || h.name || h.code })),
     sub: opt.sub !== undefined ? opt.sub : await currentSub(), test: !!opt.test };
   try {
     const r = await fetch(apiBase() + '/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) throw 0; const d = await r.json(); apiOk = true; mergeFired(d.alerts); return d;
+    if (!r.ok) throw 0; const d = await r.json(); apiOk = true; mergeFired(d.alerts, d.rem); return d;
   } catch { apiOk = false; return null; }
 }
 async function pullAlerts() {
-  if (!apiBase() || !(S.alerts || []).length) return;
-  try { const d = await (await fetch(`${apiBase()}/api/sync?id=${devId()}`, { cache: 'no-store' })).json(); mergeFired(d.alerts); } catch {}
+  if (!apiBase() || !((S.alerts || []).length || (S.reminders || []).length)) return;
+  try { const d = await (await fetch(`${apiBase()}/api/sync?id=${devId()}`, { cache: 'no-store' })).json(); mergeFired(d.alerts, d.rem); } catch {}
 }
-function mergeFired(list) {
+function mergeFired(list, rem) {
   let ch = false;
+  for (const r of rem || []) { const x = (S.reminders || []).find((y) => y.id === r.id); if (x && r.sentAt && !x.firedAt) { x.firedAt = r.sentAt; ch = true; } }
   for (const s of list || []) {
     const a = (S.alerts || []).find((x) => x.id === s.id);
     if (a && s.firedAt && !a.firedAt && a.rev === s.rev) { a.firedAt = s.firedAt; a.firedP = s.firedP; ch = true; }
   }
-  if (ch) { save(); render(); if (sheetState) renderSheet(); }
+  if (ch) { save(); render(); }
 }
 // والتطبيق مفتوح: نفحص التنبيهات بأنفسنا كمان (حتى بدون المحرك)
 function checkLocal() {
   let ch = false;
+  for (const r of S.reminders || []) if (!r.firedAt && Date.parse(r.at) <= Date.now()) { r.firedAt = new Date().toISOString(); ch = true; toast('⏰ ' + r.text); }
   for (const a of S.alerts || []) {
     if (!a.on || a.firedAt) continue; const q = Q(a.code); if (!q?.p || q.stale) continue;
     if (q.t && riyDay(q.t) !== riyDay(Date.now() / 1000)) continue;
@@ -495,6 +497,10 @@ function shAlerts(st) {
       ${wait.length ? wait.map((a) => alertLine(a, true)).join('') : '<div class="s-sub">ما عندك تنبيهات تنتظر.</div>'}
       ${done.length ? `<div class="sec-h"><h2>وصلت ✅</h2></div>${done.map((a) => alertLine(a, true)).join('')}` : ''}
       <div class="two"><button class="btn" data-act="al-pick">+ تنبيه لسهم</button></div></section>
+    <section class="s-card"><b>⏰ التذكيرات (${num((S.reminders || []).filter((r) => !r.firedAt).length)})</b>
+      <div class="s-sub">قل للمساعد مثلاً «ذكّرني بكرة الساعة ١٠ أشيك على خطواتي» ويحطه لك.</div>
+      ${(S.reminders || []).filter((r) => !r.firedAt).map((r) => `<div class="al-row"><div class="al-main"><b>${esc(r.text)}</b><div class="s-sub">${remWhen(r.at)}</div></div><div class="al-btns"><button class="btn ghost" data-act="rem-del" data-id="${r.id}" aria-label="حذف">🗑</button></div></div>`).join('') || '<div class="s-sub">ما عندك تذكيرات.</div>'}
+      <button class="btn block" data-act="ai-q" data-q="ذكّرني بكرة الساعة ١٠ الصبح أشيك على خطواتي">🤖 حط تذكير مع المساعد</button></section>
     <section class="s-card"><b>📱 ودجيت للشاشة الرئيسية</b>
       <div class="s-sub">يوريك قيمة محفظتك وحركة أسهمك اليوم بدون ما تفتح التطبيق.</div>
       <button class="btn block" data-act="widget">طريقة إضافته</button></section>`;
@@ -509,12 +515,14 @@ function shPickAlert(st) {
 }
 function firedCard() {
   const F = (S.alerts || []).filter((a) => a.firedAt && !a.seen);
-  if (!F.length) return '';
+  const RF = (S.reminders || []).filter((r) => r.firedAt && !r.seen);
+  const rem = RF.length ? `<section class="s-card al-fired"><b>⏰ تذكيراتك</b>${RF.map((r) => `<div class="al-row fired"><div class="al-main" ${r.code ? `data-act="shold" data-code="${r.code}" role="button"` : ''}><b>${esc(r.text)}</b><div class="s-sub">${remWhen(r.at)}</div></div><div class="al-btns"><button class="btn" data-act="rem-seen" data-id="${r.id}">تمام</button></div></div>`).join('')}</section>` : '';
+  if (!F.length) return rem;
   return `<section class="s-card al-fired"><b>🔔 تنبيهاتك اللي وصلت</b>
     ${F.map((a) => `<div class="al-row fired"><div class="al-main" data-act="shold" data-code="${a.code}" role="button"><b>${ACTS[a.act][0]} ${esc(Q(a.code)?.n || a.code)} وصل ${num(fmt(a.firedP))}</b>
       <div class="s-sub">${a.op === '>=' ? 'طلع فوق' : 'نزل تحت'} ${num(fmt(a.price))} اللي حددته · ${ACTS[a.act][1]}${a.note ? ' · ' + esc(a.note) : ''}</div></div>
       <div class="al-btns"><button class="btn" data-act="al-seen" data-id="${a.id}">شفته</button></div></div>`).join('')}
-  </section>`;
+  </section>` + rem;
 }
 function moveCard() {
   if (!ON_GH || !NEW_HOME) return '';
@@ -1052,7 +1060,14 @@ function render() {
   document.body.classList.toggle('simple', simple);
   v.innerHTML = ({ today: vToday, money: vMoney, smarket: vSMarket, help: vHelp, steps: vSteps, home: vHome, holdings: vHoldings, market: vMarket, watch: vWatch, learn: vLearn }[view] || vToday)();
   document.querySelectorAll('#tabbar button').forEach((b) => { if (b.dataset.v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  if (sheetState) renderSheet();
+  refreshSheet();
+  glossify(v);
+}
+// تحديث الأسعار يعيد رسم النافذة المفتوحة، إلا الشات وقراءة الصورة وأي خانة تكتب فيها (عشان ما ينمسح كلامك)
+function refreshSheet() {
+  if (!sheetState || ['ai', 'scan', 'fill', 'holding', 'watch', 'import'].includes(sheetState.type)) return;
+  if (document.querySelector('#sheet input:focus, #sheet textarea:focus, #sheet select:focus')) return;
+  renderSheet();
 }
 
 function vHome() {
@@ -1979,10 +1994,11 @@ function foot() { return `<div class="foot">أداة متابعة وتعلّم �
 
 /* ───────── الورقة السفلية ───────── */
 function openSheet(st) { sheetState = st; $('#scrim').hidden = false; $('#sheet').hidden = false; document.body.style.overflow = 'hidden'; renderSheet(); }
-function closeSheet() { sheetState = null; $('#scrim').hidden = true; $('#sheet').hidden = true; document.body.style.overflow = ''; }
+function closeSheet() { sheetState = null; $('#scrim').hidden = true; $('#sheet').hidden = true; $('#sheet').classList.remove('chatmode'); document.body.style.overflow = ''; }
 
 function renderSheet() {
   const st = sheetState; const b = $('#sheetBody');
+  $('#sheet').classList.toggle('chatmode', st.type === 'ai');
   if (st.type === 'detail') b.innerHTML = shDetail(st);
   else if (st.type === 'holding' || st.type === 'watch') b.innerHTML = shForm(st);
   else if (st.type === 'settings') b.innerHTML = shSettings(st);
@@ -2159,6 +2175,8 @@ document.addEventListener('click', async (e) => {
     case 'al-act': { st.act = t.dataset.a; st.price = $('#al-price')?.value ?? st.price; st.note = $('#al-note')?.value || st.note; renderSheet(); break; }
     case 'al-del': { S.alerts = (S.alerts || []).filter((x) => x.id !== t.dataset.id); save(); syncSoon(); render(); if (st) renderSheet(); toast('انحذف التنبيه'); break; }
     case 'al-rearm': { const x = (S.alerts || []).find((y) => y.id === t.dataset.id); if (x) { delete x.firedAt; delete x.firedP; delete x.seen; x.on = true; x.rev = (x.rev || 0) + 1; save(); syncSoon(); render(); if (st) renderSheet(); toast('رجع يراقب'); } break; }
+    case 'rem-seen': { const x = (S.reminders || []).find((y) => y.id === t.dataset.id); if (x) { x.seen = true; save(); render(); } break; }
+    case 'rem-del': { S.reminders = (S.reminders || []).filter((y) => y.id !== t.dataset.id); save(); syncSoon(); render(); renderSheet(); toast('انشال التذكير'); break; }
     case 'al-seen': { const x = (S.alerts || []).find((y) => y.id === t.dataset.id); if (x) { x.seen = true; save(); render(); } break; }
     case 'push-on': enablePush(); break;
     case 'move-home': {
@@ -2407,8 +2425,9 @@ async function boot() {
 /* ───────── المساعد الذكي (Claude عن طريق Netlify) + قراءة صورة المحفظة ───────── */
 const CHAT_KEY = 'mahfazti.chat';
 let CHAT = (() => { try { return JSON.parse(localStorage.getItem(CHAT_KEY)) || []; } catch { return []; } })();
+let chatDraft = (() => { try { return localStorage.getItem('mahfazti.draft') || ''; } catch { return ''; } })();
 let chatBusy = false, chatImgs = [];
-const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(CHAT.slice(-30).map((m) => ({ role: m.role, text: m.text, img: m.images?.length || m.img || 0 })))); } catch {} };
+const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(CHAT.slice(-30).map((m) => ({ role: m.role, text: m.text, img: m.images?.length || m.img || 0, ...(m.acts?.length ? { acts: m.acts } : {}) })))); } catch {} };
 const aiPass = () => { try { return localStorage.getItem('mahfazti.aipass') || ''; } catch { return ''; } };
 const aiUrl = () => apiBase() ? apiBase() + '/api/ai' : '';
 
@@ -2453,7 +2472,10 @@ function aiContext() {
   }
   if (S.watch.length) L.push(`# يراقب: ${S.watch.map((w) => (Q(w.code)?.n || w.code) + ' ' + w.code).join('، ')}`);
   const al = (S.alerts || []).filter((a) => !a.firedAt);
-  if (al.length) L.push(`# تنبيهات أسعار: ${al.map((a) => `${a.code} ${a.op} ${a.price}`).join('، ')}`);
+  if (al.length) L.push(`# تنبيهات أسعار: ${al.map((a) => `${Q(a.code)?.n || a.code} ${a.code} ${a.op === '>=' ? 'لو طلع لـ' : 'لو نزل لـ'} ${a.price}`).join('، ')}`);
+  const rm = (S.reminders || []).filter((r) => !r.firedAt);
+  L.push(`# تذكيرات بوقت: ${rm.length ? rm.map((r) => `[id=${r.id}] ${remWhen(r.at)}: ${r.text}`).join('، ') : 'ما فيه'}`);
+  L.push(`# الإشعارات على جواله: ${apiBase() && pushOn() ? 'مفعّلة' : 'مو مفعّلة (التنبيهات والتذكيرات ما توصله والتطبيق مقفل لين يفعّلها: open_screen alerts)'}. تنبيه الحركة اليومية: ${S.moveAlert ?? 5 ? (S.moveAlert ?? 5) + '٪' : 'موقف'}.`);
   // تحليل الأسهم اللي تهمه
   const codes = [...new Set([sheetState?.code, ...c.H.map((h) => h.code), ...(P.basket || []), ...S.watch.map((w) => w.code)].filter(Boolean))];
   L.push('\n# تحليل الأسهم (من ملاحظات المحلل اليومية + أرقام السوق):');
@@ -2474,34 +2496,45 @@ function mdLite(t) {
     .replace(/^\s*[-•*]\s+/gm, '• ').replace(/\n/g, '<br>');
 }
 function chatChips() {
-  const st = sheetState?.about;
-  if (st) return [];
-  const base = S.plan?.approved ? ['وش أسوي اليوم بالضبط؟', 'كيف حال محفظتي؟ اشرح لي بسهولة'] : ['اشرح لي الخطة كأني ما أعرف شي', 'كيف حال محفظتي؟'];
-  return [...base, 'وش يعني توزيعات؟', 'كيف أشتري سهم في الأهلي تداول؟', 'ليش السوق نازل/طالع اليوم؟'];
+  const plan = S.plan?.approved;
+  const own = S.holdings[0]; const on = own ? (Q(own.code)?.n || own.code) : 'أرامكو';
+  return [
+    plan ? 'وش أسوي اليوم بالضبط؟' : 'اشرح لي الخطة كأني ما أعرف شي',
+    'كيف حال محفظتي؟ بكلام بسيط',
+    `نبّهني لو ${on} نزل ٥٪`,
+    'ذكّرني بكرة الساعة ١٠ الصبح أشيك على خطواتي',
+    'وش يعني توزيعات؟',
+    'كيف أشتري سهم في الأهلي تداول؟',
+  ];
 }
 function shAI(st) {
   const off = !aiUrl();
-  return `<div class="sh-h"><div><h2>🤖 مساعدك</h2><div class="s-sub">اسألني أي شي عن محفظتك أو خطواتك أو الأسهم</div></div><button class="btn ghost" data-act="close">إغلاق</button></div>
+  return `<div class="chat-top"><button class="icon-btn" data-act="close" aria-label="رجوع">→</button><div class="chat-ttl"><b>🤖 مساعدك</b><div class="s-sub">يشرح لك، ويحط لك تنبيهات وتذكيرات بنفسه</div></div>${CHAT.length ? '<button class="linkbtn" data-act="ai-clear">محادثة جديدة</button>' : ''}</div>
     ${off ? `<div class="s-warn">المساعد يشتغل من نسخة التطبيق على Netlify. افتح التطبيق من رابط Netlify، أو حط رابط المحرك من ⚙️ ← التنبيهات والمحرك.</div>` : ''}
-    <div class="chat" id="chatLog">${CHAT.length ? CHAT.map(bubble).join('') : `<div class="chat-empty">أهلاً 👋 أنا هنا أشرح لك كل خطوة بكلام بسيط. اختر سؤال أو اكتب سؤالك.</div>`}</div>
-    <div class="chips wrap chat-chips">${chatChips().map((q) => `<button class="chip" data-act="ai-q" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
-    <div class="chat-imgs" id="chatImgs">${chatImgs.map((d, i) => `<span><img src="${d}" alt=""><button data-act="ai-img-del" data-i="${i}" aria-label="شيل الصورة">×</button></span>`).join('')}</div>
-    <form class="chat-in" id="chatForm" autocomplete="off">
-      <button type="button" class="icon-btn" data-act="ai-attach" aria-label="أرفق صورة">📷</button>
-      <textarea id="chatText" rows="1" placeholder="اكتب سؤالك…" ${off ? 'disabled' : ''}></textarea>
-      <button class="btn pri" type="submit" ${off ? 'disabled' : ''}>إرسال</button>
-    </form>
-    ${CHAT.length ? '<button class="linkbtn" data-act="ai-clear">ابدأ محادثة جديدة</button>' : ''}`;
+    <div class="chat" id="chatLog">${CHAT.length ? CHAT.map(bubble).join('') : `<div class="chat-empty"><div class="chat-hi">👋</div><b>أهلاً! أنا مساعدك في الأسهم.</b><div>اسألني أي شي، حتى لو تحسه سؤال بسيط. وأقدر أسوي لك أشياء:</div>
+      <ul><li>🔔 «نبّهني لو موبايلي نزل لـ ٥٥»</li><li>⏰ «ذكّرني الخميس الساعة ١٠ أبيع»</li><li>👀 «ضيف الراجحي للمراقبة»</li><li>✍️ «اشتريت ٩ موبايلي بـ ٥٦٫٩» وأسجلها لك</li></ul></div>`}</div>
+    <div class="chat-foot">
+      <div class="chips chat-chips ${CHAT.length ? '' : 'wrap'}">${chatChips().map((q) => `<button class="chip" data-act="ai-q" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <div class="chat-imgs" id="chatImgs">${chatImgs.map((d, i) => `<span><img src="${d}" alt=""><button data-act="ai-img-del" data-i="${i}" aria-label="شيل الصورة">×</button></span>`).join('')}</div>
+      <form class="chat-in" id="chatForm" autocomplete="off">
+        <button type="button" class="icon-btn" data-act="ai-attach" aria-label="أرفق صورة">📷</button>
+        <textarea id="chatText" rows="1" placeholder="اكتب سؤالك أو اطلب شي…" ${off ? 'disabled' : ''}>${esc(chatDraft)}</textarea>
+        <button class="btn pri send" type="submit" aria-label="إرسال" ${off || chatBusy ? 'disabled' : ''}>${chatBusy ? '<span class="spin"></span>' : 'إرسال'}</button>
+      </form>
+    </div>`;
 }
-function bubble(m) {
-  return `<div class="bub ${m.role === 'user' ? 'me' : 'ai'}">${m.img || m.images?.length ? `<div class="s-sub">📷 ${num(m.img || m.images.length)} صورة</div>` : ''}${m.role === 'user' ? esc(m.text).replace(/\n/g, '<br>') : mdLite(m.text) || '<span class="spin"></span> أفكر…'}</div>`;
+function bubble(m, i) {
+  const body = m.role === 'user' ? esc(m.text).replace(/\n/g, '<br>') : (mdLite(m.text) || (m.acts?.length ? '' : '<span class="spin"></span> أفكر…'));
+  return `<div class="bub ${m.role === 'user' ? 'me' : 'ai'}" data-i="${i}">${m.img || m.images?.length ? `<div class="s-sub">📷 ${num(m.img || m.images.length)} صورة</div>` : ''}${body}${(m.acts || []).map((a, k) => actLine(a, i, k)).join('')}${(m.acts || []).some((a) => a.push && a.st === 'done') && !(apiBase() && pushOn()) ? `<div class="act-push">🔕 عشان يوصلك إشعار وجوالك مقفل، فعّل الإشعارات مرة وحدة: <button class="btn pri" data-act="${apiBase() ? 'push-on' : 'alerts'}">فعّل الإشعارات</button></div>` : ''}</div>`;
 }
 function openAI(q) {
   openSheet({ type: 'ai' });
   scrollChat();
   if (q) askAI(q);
+  else if (!matchMedia('(pointer:coarse)').matches) $('#chatText')?.focus();
 }
-function scrollChat() { const l = $('#chatLog'); if (l) l.scrollTop = l.scrollHeight; const sh = $('#sheet'); if (sh) sh.scrollTop = sh.scrollHeight; }
+function scrollChat() { const l = $('#chatLog'); if (l) l.scrollTop = l.scrollHeight; }
+function chatSet(busy) { chatBusy = busy; const b = $('#chatForm .send'); if (b) { b.disabled = busy; b.innerHTML = busy ? '<span class="spin"></span>' : 'إرسال'; } }
 
 async function aiFetch(payload, onText) {
   const r = await fetch(aiUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, pass: aiPass() }) });
@@ -2510,24 +2543,177 @@ async function aiFetch(payload, onText) {
   for (;;) { const { done, value } = await rd.read(); if (done) break; all += dec.decode(value, { stream: true }); onText && onText(all); }
   return all;
 }
+// اللي سواه المساعد يروح معه في المحادثة الجاية عشان يتذكره
+const histText = (m) => m.text + (m.acts?.length ? `\n[سويت في التطبيق: ${m.acts.map((a) => a.text + (a.st === 'pending' ? ' (ينتظر تأكيده)' : a.st === 'undone' ? ' (تراجع عنها)' : a.st === 'no' ? ' (رفضها)' : '')).join('؛ ')}]` : '');
 async function askAI(text) {
   text = String(text || '').trim();
   if (chatBusy || (!text && !chatImgs.length)) return;
   if (!aiUrl()) return toast('المساعد يحتاج نسخة Netlify');
-  chatBusy = true;
   CHAT.push({ role: 'user', text: text || 'وش تشوف في الصورة؟', images: chatImgs }); chatImgs = [];
-  const me = { role: 'assistant', text: '' }; CHAT.push(me);
-  if (sheetState?.type === 'ai') { renderSheet(); scrollChat(); }
-  const send = CHAT.slice(0, -1).slice(-14).map((m) => ({ role: m.role, text: m.text, images: m.images }));
-  const upd = () => { const bs = document.querySelectorAll('#chatLog .bub'); const el = bs[bs.length - 1]; if (el && sheetState?.type === 'ai') { el.innerHTML = mdLite(me.text) || '<span class="spin"></span> أفكر…'; scrollChat(); } };
+  const me = { role: 'assistant', text: '', acts: [] }; CHAT.push(me); const idx = CHAT.length - 1;
+  chatBusy = true;
+  if (sheetState?.type === 'ai') { const keep = $('#chatText')?.value; renderSheet(); if (keep != null) $('#chatText').value = keep; scrollChat(); }
+  const send = CHAT.slice(0, -1).slice(-14).map((m) => ({ role: m.role, text: histText(m), images: m.images }));
+  const done = new Set();
+  const upd = () => { const el = document.querySelector(`#chatLog .bub[data-i="${idx}"]`); if (el && sheetState?.type === 'ai') { const near = $('#chatLog').scrollHeight - $('#chatLog').scrollTop - $('#chatLog').clientHeight < 120; el.outerHTML = bubble(me, idx); if (near) scrollChat(); } };
   try {
-    await aiFetch({ mode: 'chat', messages: send, context: aiContext() }, (all) => {
-      const searching = all.includes('\u0001'); me.text = all.replace(/\u0001/g, ''); if (!me.text && searching) me.text = '🔎 أدوّر على آخر الأخبار…'; upd(); });
-    if (!me.text.trim()) me.text = 'ما وصلني رد، جرّب مرة ثانية.';
+    await aiFetch({ mode: 'chat', messages: send, context: aiContext(), codes: TICK.map((t) => t.code), owned: S.holdings.map((h) => h.code) }, (all) => {
+      for (const mm of all.matchAll(/\u0002(.*?)\u0003/g)) {
+        let a; try { a = JSON.parse(mm[1]); } catch { continue; }
+        if (done.has(a.id)) continue; done.add(a.id);
+        try { me.acts.push(applyAction(a)); } catch (e) { me.acts.push({ name: a.name, st: 'fail', text: 'ما قدرت أسويها: ' + (e?.message || '') }); }
+      }
+      const searching = all.includes('\u0001');
+      me.text = all.replace(/\u0002.*?\u0003/g, '').replace(/\u0002[^\u0003]*$/, '').replace(/\u0001/g, '');
+      if (!me.text && searching) me.text = '🔎 أدوّر على آخر الأخبار…';
+      upd();
+    });
+    if (!me.text.trim() && !me.acts.length) me.text = 'ما وصلني رد، جرّب مرة ثانية.';
   } catch (e) { me.text = '⚠️ ' + e.message; }
-  chatBusy = false; upd();
+  chatSet(false); upd();
   CHAT.forEach((m) => { if (m.images) { m.img = m.images.length; delete m.images; } }); // ما نخزن الصور
   saveChat();
+}
+
+/* ───────── أشياء يسويها المساعد في التطبيق ───────── */
+const ad = (v) => String(v).replace(/\d/g, (d) => AR_D[d]);
+const WDAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+function remWhen(iso) {
+  const t = Date.parse(iso); if (!isFinite(t)) return '';
+  const d = new Date(t + 3 * 3600e3), today = new Date(Date.now() + 3 * 3600e3);
+  const dd = Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())) / 864e5);
+  const day = dd === 0 ? 'اليوم' : dd === 1 ? 'بكرة' : dd === -1 ? 'أمس' : dd > 1 && dd < 7 ? WDAYS[d.getUTCDay()] : `${WDAYS[d.getUTCDay()]} ${ad(d.getUTCDate())}/${ad(d.getUTCMonth() + 1)}`;
+  let h = d.getUTCHours(); const mi = d.getUTCMinutes(); const pm = h >= 12; h = h % 12 || 12;
+  return `${day} الساعة ${ad(h)}${mi ? ':' + ad(String(mi).padStart(2, '0')) : ''} ${h === 12 && !pm ? 'بالليل' : pm ? (d.getUTCHours() < 17 ? 'الظهر/العصر' : 'المساء') : 'الصبح'}`;
+}
+const cname = (c) => Q(c)?.n || TICK.find((t) => t.code === c)?.name || c;
+const SCREENS = { today: 'صفحة اليوم', money: 'فلوسي', market: 'السوق', help: 'المساعدة', alerts: 'التنبيهات', settings: 'الإعدادات', stock: 'صفحة السهم', scan: 'تحديث المحفظة من صورة' };
+function applyAction(a) {
+  const x = a.input || {};
+  const needPush = () => !(apiBase() && pushOn());
+  switch (a.name) {
+    case 'add_price_alert': {
+      const q = Q(x.code); const op = q?.p && x.price < q.p ? '<=' : '>=';
+      const al = { id: uid(), code: x.code, op, price: x.price, act: x.purpose || 'note', note: x.note || '', on: true, rev: 1, at: new Date().toISOString() };
+      S.alerts = [...(S.alerts || []), al]; save(); syncSoon(); render();
+      return { name: a.name, st: 'done', icon: '🔔', text: `تنبيه: ${cname(x.code)} ${op === '>=' ? 'لو طلع لـ' : 'لو نزل لـ'} ${fmt(x.price)}`, u: { alert: al.id }, push: needPush() };
+    }
+    case 'remove_price_alerts': {
+      const rm = (S.alerts || []).filter((y) => y.code === x.code && (x.price == null || Math.abs(y.price - x.price) < 0.005));
+      S.alerts = (S.alerts || []).filter((y) => !rm.includes(y)); save(); syncSoon(); render();
+      return { name: a.name, st: 'done', icon: '🗑', text: rm.length ? `شلت ${ad(rm.length)} تنبيه على ${cname(x.code)}` : `ما لقيت تنبيه على ${cname(x.code)}`, u: rm.length ? { alerts: rm } : null };
+    }
+    case 'add_reminder': {
+      const r = { id: uid(), at: x.at, text: x.text, ...(x.code ? { code: x.code } : {}) };
+      S.reminders = [...(S.reminders || []), r]; save(); syncSoon(); render();
+      return { name: a.name, st: 'done', icon: '⏰', text: `تذكير ${remWhen(r.at)}: ${r.text}`, u: { rem: r.id }, push: needPush() };
+    }
+    case 'remove_reminder': {
+      const r = (S.reminders || []).find((y) => y.id === x.id);
+      S.reminders = (S.reminders || []).filter((y) => y.id !== x.id); save(); syncSoon(); render();
+      return { name: a.name, st: 'done', icon: '🗑', text: r ? `شلت التذكير: ${r.text}` : 'ما لقيت التذكير', u: r ? { remBack: r } : null };
+    }
+    case 'watchlist': {
+      const has = S.watch.some((w) => w.code === x.code);
+      if (x.action === 'add') { if (!has) S.watch.push({ id: uid(), code: x.code }); }
+      else S.watch = S.watch.filter((w) => w.code !== x.code);
+      save(); render();
+      return { name: a.name, st: 'done', icon: '👀', text: x.action === 'add' ? `ضفت ${cname(x.code)} للمراقبة` : `شلت ${cname(x.code)} من المراقبة`, u: (x.action === 'add') !== has ? { watch: x.code, was: has } : null };
+    }
+    case 'set_stop': {
+      const h = S.holdings.find((y) => y.code === x.code); if (!h) throw new Error('ما عندك هالسهم');
+      const prev = h.stop ?? null; if (x.price == null) delete h.stop; else h.stop = x.price; save(); render();
+      return { name: a.name, st: 'done', icon: '🛡️', text: x.price == null ? `شلت حد الأمان عن ${cname(x.code)}` : `حد الأمان لـ ${cname(x.code)}: ${fmt(x.price)}`, u: { stop: x.code, prev } };
+    }
+    case 'set_move_alert': {
+      const prev = S.moveAlert ?? 5; S.moveAlert = x.percent; save(); syncSoon();
+      return { name: a.name, st: 'done', icon: '📈', text: x.percent ? `أنبهك لو سهم من أسهمك تحرك أكثر من ${ad(x.percent)}٪ باليوم` : 'وقفت تنبيه الحركة اليومية', u: { move: prev } };
+    }
+    case 'open_screen': return { name: a.name, st: 'link', icon: '📂', text: x.screen === 'stock' ? `صفحة ${cname(x.code)}` : SCREENS[x.screen] || x.screen, go: x };
+    case 'record_trade': return { name: a.name, st: 'pending', icon: x.side === 'buy' ? '🟢' : '🔴', text: `سجّل ${x.side === 'buy' ? 'شراء' : 'بيع'} ${ad(x.qty)} سهم ${cname(x.code)} بسعر ${fmt(x.price)}`, c: x };
+    case 'set_cash': return { name: a.name, st: 'pending', icon: '💵', text: `غيّر الكاش من ${fmt(S.cash, 0)} إلى ${fmt(x.amount, 0)} ريال`, c: x };
+  }
+  throw new Error('شي ما أعرفه');
+}
+function actLine(a, i, k) {
+  const ref = `data-m="${i}" data-k="${k}"`;
+  const tail = a.st === 'done' ? (a.u ? `<button class="linkbtn" data-act="ai-undo" ${ref}>تراجع</button>` : '')
+    : a.st === 'pending' ? `<div class="two"><button class="btn pri" data-act="ai-ok" ${ref}>✓ تأكيد</button><button class="btn ghost" data-act="ai-no" ${ref}>لا</button></div>`
+    : a.st === 'link' ? `<button class="btn" data-act="ai-go" ${ref}>افتح ←</button>` : '';
+  const lead = a.st === 'done' ? '✅' : a.st === 'undone' ? '↩️' : a.st === 'no' ? '✖️' : a.st === 'fail' ? '⚠️' : a.icon;
+  return `<div class="act ${a.st}"><div class="act-t">${lead} ${esc(a.text)}${a.st === 'undone' ? ' <small>(تراجعت)</small>' : a.st === 'no' ? ' <small>(ما سجلتها)</small>' : ''}</div>${tail}
+    </div>`;
+}
+function undoAction(a) {
+  const u = a.u || {};
+  if (u.alert) S.alerts = (S.alerts || []).filter((y) => y.id !== u.alert);
+  if (u.alerts) S.alerts = [...(S.alerts || []), ...u.alerts];
+  if (u.rem) S.reminders = (S.reminders || []).filter((y) => y.id !== u.rem);
+  if (u.remBack) S.reminders = [...(S.reminders || []), u.remBack];
+  if (u.watch) { if (u.was) { if (!S.watch.some((w) => w.code === u.watch)) S.watch.push({ id: uid(), code: u.watch }); } else S.watch = S.watch.filter((w) => w.code !== u.watch); }
+  if (u.stop) { const h = S.holdings.find((y) => y.code === u.stop); if (h) { if (u.prev == null) delete h.stop; else h.stop = u.prev; } }
+  if ('move' in u) S.moveAlert = u.move;
+  a.st = 'undone'; save(); syncSoon(); render();
+}
+function confirmAction(a) {
+  const x = a.c;
+  if (a.name === 'set_cash') S.cash = x.amount;
+  else if (a.name === 'record_trade') {
+    let stp = null; try { stp = S.plan?.approved ? planSteps(calc()).find((s) => s.kind === 'order' && s.code === x.code && s.side === x.side) : null; } catch {}
+    if (x.side === 'sell' && !S.holdings.some((h) => h.code === x.code)) throw new Error('ما عندك هالسهم');
+    applyFill(stp || { id: 'ai-' + uid(), code: x.code, side: x.side }, x.qty, x.price);
+    try { syncPlan(); } catch {}
+  }
+  a.st = 'done'; a.u = null; save(); syncSoon(); render();
+}
+function goAction(g) {
+  closeSheet();
+  if (g.screen === 'stock') return openStock(g.code);
+  if (g.screen === 'alerts') return openSheet({ type: 'alerts' });
+  if (g.screen === 'settings') return openSheet({ type: 'settings' });
+  if (g.screen === 'scan') return openSheet({ type: 'scan' });
+  const map = simple ? { today: 'today', money: 'money', market: 'smarket', help: 'help' } : { today: 'steps', money: 'holdings', market: 'market', help: 'learn' };
+  go(map[g.screen] || (simple ? 'today' : 'steps'));
+}
+
+/* ───────── كلمات تحيّر؟ اضغط عليها وتنشرح ───────── */
+const GLOSS = {
+  'التوزيعات': 'فلوس تعطيها الشركة للي عندهم أسهمها من أرباحها، غالباً كل ٣ أو ٦ أشهر. تنزل في حسابك لحالها.',
+  'توزيعات': 'فلوس تعطيها الشركة للي عندهم أسهمها من أرباحها، غالباً كل ٣ أو ٦ أشهر. تنزل في حسابك لحالها.',
+  'السيولة': 'الكاش: فلوس في حسابك عند الأهلي تداول ما اشتريت فيها شي للحين.',
+  'حد الأمان': 'سعر تحدده مقدماً: لو نزل السهم تحته نبيع، عشان الخسارة ما تكبر.',
+  'وقف الخسارة': 'سعر تحدده مقدماً: لو نزل السهم تحته نبيع، عشان الخسارة ما تكبر.',
+  'سعر محدد': 'نوع أمر تقول فيه للتطبيق: لا تشتري (أو تبيع) إلا بهالسعر أو أحسن منه. يحميك من سعر غريب.',
+  'تاسي': 'رقم واحد يلخص حركة السوق السعودي كله. لو طلع، أغلب الأسهم طالعة، ولو نزل أغلبها نازلة.',
+  'المؤشر العام': 'رقم واحد يلخص حركة السوق السعودي كله. لو طلع، أغلب الأسهم طالعة، ولو نزل أغلبها نازلة.',
+  'مكرر الربحية': 'كم سنة تحتاج أرباح الشركة الحالية عشان تساوي سعر السهم. كل ما كان أقل، غالباً السهم أرخص.',
+  'متوسط شرائك': 'كم دفعت على السهم الواحد بالمتوسط. لو السعر الحين أعلى منه، أنت رابح.',
+  'متوسط سعر الشراء': 'كم دفعت على السهم الواحد بالمتوسط. لو السعر الحين أعلى منه، أنت رابح.',
+  'السلة': 'الشركات الخمس الكبيرة اللي نجمع فيها فلوسك شوي شوي كل شهر.',
+  'المضاربة': 'شراء وبيع خلال أيام أو أسابيع عشان ربح أسرع. مخاطرتها أعلى، عشان كذا حطينا لها مبلغ صغير.',
+  'القيمة السوقية': 'قيمة الشركة كلها في السوق = سعر السهم × عدد أسهمها.',
+  'معلقة': 'أمر أرسلته للبنك وللحين ما تنفذ، لأن ما فيه أحد باع (أو اشترى) بالسعر اللي حددته.',
+  'جلسة': 'يوم تداول: الأحد للخميس من ١٠ الصبح لين ٣ العصر.',
+};
+const GLOSS_RE = new RegExp(Object.keys(GLOSS).sort((a, b) => b.length - a.length).join('|'), 'g');
+function glossify(root) {
+  if (!root || !simple) return;
+  const seen = new Set(), nodes = [];
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => n.parentElement.closest('button,a,input,textarea,select,[data-act],.num,.term,script,style,.oform') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT });
+  while (w.nextNode()) nodes.push(w.currentNode);
+  for (const n of nodes) {
+    const t = n.nodeValue; GLOSS_RE.lastIndex = 0; let m, last = 0; const frag = document.createDocumentFragment(); let hit = false;
+    while ((m = GLOSS_RE.exec(t))) {
+      const key = GLOSS[m[0]]; if (seen.has(key)) continue; seen.add(key); hit = true;
+      frag.append(t.slice(last, m.index)); const sp = document.createElement('span'); sp.className = 'term'; sp.dataset.act = 'term'; sp.dataset.t = m[0]; sp.textContent = m[0]; frag.append(sp); last = m.index + m[0].length;
+    }
+    if (hit) { frag.append(t.slice(last)); n.replaceWith(frag); }
+  }
+}
+function showTerm(t) {
+  let el = $('#tip'); if (!el) { el = document.createElement('div'); el.id = 'tip'; el.className = 'tip'; document.body.append(el); }
+  el.innerHTML = `<b>${esc(t)}</b><div>${esc(GLOSS[t] || '')}</div><div class="two"><button class="btn" data-act="ai-q" data-q="${esc(`اشرح لي «${t}» بمثال من محفظتي`)}">🤖 اشرح أكثر</button><button class="btn ghost" data-act="tip-x">فهمت</button></div>`;
+  el.hidden = false;
 }
 
 /* قراءة صورة المحفظة */
@@ -2603,10 +2789,23 @@ document.addEventListener('click', (e) => {
   const t = e.target.closest('[data-act]'); if (!t) return;
   const a = t.dataset.act;
   if (a === 'ai') { e.stopImmediatePropagation(); openAI(); }
-  else if (a === 'ai-q') { e.stopImmediatePropagation(); if (sheetState?.type !== 'ai') openSheet({ type: 'ai' }); askAI(t.dataset.q); }
-  else if (a === 'ai-attach') { pickImages(true).then((im) => { chatImgs = [...chatImgs, ...im].slice(0, 4); const keep = $('#chatText')?.value; renderSheet(); if (keep) $('#chatText').value = keep; }); }
+  else if (a === 'ai-q') { e.stopImmediatePropagation(); $('#tip') && ($('#tip').hidden = true); if (sheetState?.type !== 'ai') openSheet({ type: 'ai' }); askAI(t.dataset.q); }
+  else if (a === 'term') { e.stopImmediatePropagation(); showTerm(t.dataset.t); }
+  else if (a === 'tip-x') { e.stopImmediatePropagation(); $('#tip').hidden = true; }
+  else if (['ai-undo', 'ai-ok', 'ai-no', 'ai-go'].includes(a)) {
+    e.stopImmediatePropagation();
+    const m = CHAT[+t.dataset.m], x = m?.acts?.[+t.dataset.k]; if (!x) return;
+    try {
+      if (a === 'ai-undo' && x.st === 'done') { undoAction(x); toast('تراجعت ✓'); }
+      else if (a === 'ai-ok' && x.st === 'pending') { confirmAction(x); toast('تم ✓'); }
+      else if (a === 'ai-no' && x.st === 'pending') x.st = 'no';
+      else if (a === 'ai-go') { saveChat(); return goAction(x.go); }
+    } catch (err) { toast('ما قدرت: ' + (err?.message || '')); }
+    saveChat(); const el = document.querySelector(`#chatLog .bub[data-i="${t.dataset.m}"]`); if (el) el.outerHTML = bubble(m, +t.dataset.m);
+  }
+  else if (a === 'ai-attach') { pickImages(true).then((im) => { chatImgs = [...chatImgs, ...im].slice(0, 4); renderSheet(); scrollChat(); }); }
   else if (a === 'ai-img-del') { chatImgs.splice(+t.dataset.i, 1); renderSheet(); }
-  else if (a === 'ai-clear') { CHAT = []; saveChat(); renderSheet(); }
+  else if (a === 'ai-clear') { if (chatBusy) return; CHAT = []; saveChat(); renderSheet(); }
   else if (a === 'scan') openSheet({ type: 'scan' });
   else if (a === 'scan-start') scanStart();
   else if (a === 'scan-apply') scanApply();
@@ -2614,12 +2813,13 @@ document.addEventListener('click', (e) => {
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'aiPassForm') { e.preventDefault(); e.stopImmediatePropagation(); try { localStorage.setItem('mahfazti.aipass', $('#f-aipass').value.trim()); } catch {} return toast('انحفظ رمز المساعد'); }
   if (e.target.id !== 'chatForm') return; e.preventDefault(); e.stopImmediatePropagation();
-  const el = $('#chatText'); const v = el.value; el.value = ''; askAI(v);
+  const el = $('#chatText'); const v = el.value; if (chatBusy || (!v.trim() && !chatImgs.length)) return;
+  el.value = ''; chatDraft = ''; try { localStorage.removeItem('mahfazti.draft'); } catch {} el.style.height = 'auto'; askAI(v);
 }, true);
 document.addEventListener('keydown', (e) => {
   if (e.target.id === 'chatText' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#chatForm').requestSubmit(); }
 });
-document.addEventListener('input', (e) => { if (e.target.id === 'chatText') { e.target.style.height = 'auto'; e.target.style.height = Math.min(140, e.target.scrollHeight) + 'px'; } });
+document.addEventListener('input', (e) => { if (e.target.id === 'chatText') { chatDraft = e.target.value; try { localStorage.setItem('mahfazti.draft', chatDraft); } catch {} e.target.style.height = 'auto'; e.target.style.height = Math.min(140, e.target.scrollHeight) + 'px'; } });
 document.addEventListener('change', (e) => { if (e.target.classList.contains('scan-on')) e.target.closest('.scan-row')?.classList.toggle('off', !e.target.checked); });
 
 

@@ -17,7 +17,9 @@ const SYS_CHAT = `أنت «مساعد محفظتي»، مساعد ذكي داخ�
 - كن صادق: ما فيه ربح مضمون. اعرض الجانبين (وش يدعم ووش يخوّف) لما يسأل عن سهم. لا تعطيه وعود.
 - إذا الشي خارج البيانات اللي عندك وما تقدر تتأكد منه، قل كذا بوضوح. إذا عندك أداة بحث وتحتاج خبر حديث، ابحث.
 - إذا سألك عن شي يخالف خطة التطبيق (مثلاً يبي يحط كل فلوسه في سهم واحد أو يبيع كل شي من الخوف)، وضّح له المخاطرة بهدوء وذكّره بالخطة، والقرار له.
-- ما تقدر تعدّل بياناته بنفسك. لو بياناته غلط أو يبي يحدّثها، قل له يضغط «📷 حدّث من صورة» في صفحة «فلوسي» ويرسل صورة محفظته من الأهلي تداول.
+- عندك أدوات تسوي فيها أشياء في التطبيق بنفسك: تنبيه سعر، تذكير بوقت، المراقبة، حد الأمان، تنبيه الحركة اليومية، فتح صفحة، وتسجيل صفقة أو تغيير الكاش (هذي الثنتين بزر تأكيد منه). لما يطلب شي منها، سوّه على طول بالأداة بدل ما تشرح له كيف يسويه، وبعدها قل له بسطر واضح وش سويت بالضبط (السهم، السعر/الوقت). لو ناقصك شي ضروري (مثلاً ما قال أي سعر)، اقترح رقم منطقي من بيانات التطبيق واسأله، أو سوّه لو واضح.
+- «بكرة» و«الصبح» وغيرها احسبها من الوقت الحالي المكتوب في البيانات (بتوقيت الرياض). لو قال «ذكّرني وقت السوق» فالسوق يفتح ١٠:٠٠ ويقفل ٣:٠٠ العصر، الأحد للخميس.
+- لا تسجّل صفقة إلا إذا قال إنه نفّذها فعلاً. لو بياناته كلها غلط، الأسهل يحدّثها من صورة (open_screen: scan).
 - لو أرسل صورة (من الأهلي تداول أو غيره)، اقرأها واشرح له وش فيها بكلام بسيط.
 - لا تستخدم جداول. استخدم نقاط قصيرة أو ترقيم عند الحاجة، و**الخط العريض** للأرقام المهمة.
 - أنت أداة تعليم ومساعدة شخصية، مو مستشار مرخّص. لا تكرر هالتنبيه في كل رد؛ قوله بس لما يسأل عن قرار كبير.
@@ -88,30 +90,132 @@ export default async (req) => {
       messages };
   }
 
-  const ai = new Anthropic();
-  const web = !scan && process.env.AI_WEB !== '0';
-  let stream;
-  try {
-    stream = await ai.messages.create({ ...params, stream: true, ...(web ? { tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] } : {}) });
-  } catch (e) {
-    if (!web) return json({ error: 'ai', msg: 'المساعد ما رد: ' + clip(e?.message, 200) }, 502);
-    try { stream = await ai.messages.create({ ...params, stream: true }); } // لو البحث مو مدعوم، نكمل بدونه
-    catch (e2) { return json({ error: 'ai', msg: 'المساعد ما رد: ' + clip(e2?.message, 200) }, 502); }
+  const ai = _t.client ? _t.client() : new Anthropic();
+  const enc = new TextEncoder();
+
+  // قراءة الصورة: رد واحد بدون أدوات
+  if (scan) {
+    let stream;
+    try { stream = await ai.messages.create({ ...params, stream: true }); }
+    catch (e) { return json({ error: 'ai', msg: 'المساعد ما رد: ' + clip(e?.message, 200) }, 502); }
+    const body = new ReadableStream({ async start(ctrl) {
+      try { for await (const ev of stream) if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') ctrl.enqueue(enc.encode(ev.delta.text)); }
+      catch { ctrl.enqueue(enc.encode('\n\n(انقطع الرد، جرّب مرة ثانية)')); }
+      ctrl.close();
+    } });
+    return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...CORS } });
   }
 
-  const enc = new TextEncoder();
+  // المحادثة: المساعد يقدر يسوي أشياء في التطبيق (تنبيهات، تذكيرات، مراقبة…)
+  // التطبيق هو اللي ينفّذها؛ هنا نتأكد إنها سليمة ونرسلها له داخل الرد بعلامات خاصة
+  const ctx = { codes: new Set((Array.isArray(b.codes) ? b.codes : []).map(String).slice(0, 400)), owned: new Set((Array.isArray(b.owned) ? b.owned : []).map(String)) };
+  let web = process.env.AI_WEB !== '0';
+  const msgs = params.messages;
   const body = new ReadableStream({
     async start(ctrl) {
+      const out = (t) => ctrl.enqueue(enc.encode(t));
+      let wrote = false;
       try {
-        for await (const ev of stream) {
-          if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') ctrl.enqueue(enc.encode(ev.delta.text));
-          else if (ev.type === 'content_block_start' && ev.content_block?.type === 'server_tool_use') ctrl.enqueue(enc.encode('\u0001'));
+        for (let round = 0; round < 6; round++) {
+          const tools = [...(web ? [{ type: 'web_search_20250305', name: 'web_search', max_uses: 3 }] : []), ...TOOLS];
+          let fin;
+          try {
+            const st = ai.messages.stream({ ...params, messages: msgs, tools });
+            for await (const ev of st) {
+              if (ev.type === 'content_block_start' && ev.content_block?.type === 'text' && wrote) out('\n\n');
+              else if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') { out(ev.delta.text); wrote = true; }
+              else if (ev.type === 'content_block_start' && ev.content_block?.type === 'server_tool_use') out('\u0001');
+            }
+            fin = await st.finalMessage();
+          } catch (e) {
+            if (web && !wrote && round === 0) { web = false; round--; continue; } // البحث مو مدعوم؟ نكمل بدونه
+            throw e;
+          }
+          if (fin.stop_reason === 'pause_turn') { msgs.push({ role: 'assistant', content: fin.content }); continue; }
+          if (fin.stop_reason !== 'tool_use') break;
+          const results = [];
+          for (const blk of fin.content) {
+            if (blk.type !== 'tool_use') continue;
+            const r = checkTool(blk.name, blk.input || {}, ctx);
+            if (r.ok) out('\u0002' + JSON.stringify({ id: blk.id, name: blk.name, input: r.input }) + '\u0003');
+            results.push({ type: 'tool_result', tool_use_id: blk.id, content: r.msg, ...(r.ok ? {} : { is_error: true }) });
+          }
+          if (!results.length) break;
+          msgs.push({ role: 'assistant', content: fin.content }, { role: 'user', content: results });
         }
-      } catch { ctrl.enqueue(enc.encode('\n\n(انقطع الرد، جرّب مرة ثانية)')); }
+      } catch (e) { out(wrote ? '\n\n(انقطع الرد، جرّب مرة ثانية)' : '⚠️ المساعد ما رد: ' + clip(e?.message, 200)); }
       ctrl.close();
     },
   });
   return new Response(body, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...CORS } });
 };
+
+// ───────── الأشياء اللي يقدر المساعد يسويها في التطبيق ─────────
+const code4 = { type: 'string', description: 'رمز الشركة في تداول، ٤ أرقام (مثل 2222)' };
+export const TOOLS = [
+  { name: 'add_price_alert', description: 'يحط تنبيه سعر: يوصله إشعار لما سعر السهم يوصل لرقم معيّن (طلوع أو نزول، التطبيق يعرف الاتجاه لحاله من السعر الحالي). استخدمه لما يقول «نبّهني لو…».',
+    input_schema: { type: 'object', properties: { code: code4, price: { type: 'number', description: 'السعر بالريال' }, purpose: { type: 'string', enum: ['buy', 'sell', 'note'], description: 'buy = يفكر يشتري عنده، sell = يفكر يبيع عنده، note = بس يبي يعرف' }, note: { type: 'string', description: 'ملاحظة قصيرة تطلع في الإشعار (اختياري)' } }, required: ['code', 'price', 'purpose'] } },
+  { name: 'remove_price_alerts', description: 'يشيل تنبيهات الأسعار على سهم. لو حددت السعر يشيل اللي على هالسعر بس، وإلا يشيل كل تنبيهات السهم.',
+    input_schema: { type: 'object', properties: { code: code4, price: { type: 'number' } }, required: ['code'] } },
+  { name: 'add_reminder', description: 'يحط تذكير بوقت معيّن (إشعار على جواله في الوقت المحدد، حتى لو التطبيق مقفل). استخدمه لما يقول «ذكّرني…». الوقت بتوقيت الرياض.',
+    input_schema: { type: 'object', properties: { when: { type: 'string', description: 'التاريخ والوقت بتوقيت الرياض بالشكل YYYY-MM-DDTHH:MM (مثل 2026-12-02T10:05)' }, text: { type: 'string', description: 'نص التذكير، قصير وواضح' }, code: { ...code4, description: 'رمز سهم مرتبط بالتذكير (اختياري)' } }, required: ['when', 'text'] } },
+  { name: 'remove_reminder', description: 'يشيل تذكير بالرقم (id) اللي يطلع في قائمة التذكيرات في البيانات.',
+    input_schema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+  { name: 'watchlist', description: 'يضيف سهم لقائمة المراقبة أو يشيله منها.',
+    input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['add', 'remove'] }, code: code4 }, required: ['action', 'code'] } },
+  { name: 'set_stop', description: 'يحط أو يغيّر «حد الأمان» (وقف الخسارة) لسهم يملكه: لو نزل السعر تحته يطلع له في الخطوات إنه يبيع. price = null يشيله. بس للأسهم اللي يملكها.',
+    input_schema: { type: 'object', properties: { code: code4, price: { type: ['number', 'null'] } }, required: ['code', 'price'] } },
+  { name: 'set_move_alert', description: 'يغيّر تنبيه الحركة اليومية: إشعار لو سهم من أسهمه تحرك باليوم أكثر من النسبة. 0 = يوقفه.',
+    input_schema: { type: 'object', properties: { percent: { type: 'number', enum: [0, 3, 5, 7, 10] } }, required: ['percent'] } },
+  { name: 'open_screen', description: 'يفتح له صفحة في التطبيق عشان يشوفها: today (اليوم وخطواته)، money (فلوسي وأسهمي)، market (السوق)، help (مساعدة)، alerts (التنبيهات وتفعيل الإشعارات)، settings (الإعدادات)، stock (صفحة سهم، مع code)، scan (تحديث المحفظة من صورة). استخدمه في آخر الرد لو يفيده يشوف الشي بنفسه.',
+    input_schema: { type: 'object', properties: { screen: { type: 'string', enum: ['today', 'money', 'market', 'help', 'alerts', 'settings', 'stock', 'scan'] }, code: code4 }, required: ['screen'] } },
+  { name: 'record_trade', description: 'يسجّل في التطبيق صفقة نفّذها فعلاً في الأهلي تداول (شراء أو بيع) عشان تتحدث أسهمه وكاشه. يطلع له زر تأكيد وما يتطبق إلا لما يضغطه. استخدمه بس لما يقول إنه اشترى أو باع فعلاً.',
+    input_schema: { type: 'object', properties: { code: code4, side: { type: 'string', enum: ['buy', 'sell'] }, qty: { type: 'integer' }, price: { type: 'number', description: 'سعر التنفيذ الفعلي للسهم الواحد' } }, required: ['code', 'side', 'qty', 'price'] } },
+  { name: 'set_cash', description: 'يغيّر رقم الكاش (السيولة) في التطبيق للرقم اللي يقوله. يطلع له زر تأكيد وما يتطبق إلا لما يضغطه.',
+    input_schema: { type: 'object', properties: { amount: { type: 'number' } }, required: ['amount'] } },
+];
+const CONFIRM = 'طلع له في الشات زر «تأكيد» فيه التفاصيل. ما يتطبق إلا لما يضغطه، فقل له يتأكد من الأرقام ويضغط «تأكيد».';
+export function checkTool(name, x, ctx) {
+  const bad = (msg) => ({ ok: false, msg });
+  const okCode = (c) => /^\d{4}$/.test(String(c ?? '')) && (!ctx.codes.size || ctx.codes.has(String(c)));
+  const num = (v) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? +v : NaN);
+  const needCode = ['add_price_alert', 'remove_price_alerts', 'watchlist', 'set_stop', 'record_trade'].includes(name) || (name === 'open_screen' && x.screen === 'stock') || (name === 'add_reminder' && x.code);
+  if (needCode && !okCode(x.code)) return bad(`الرمز ${x.code ?? '(فاضي)'} مو من الشركات اللي يتابعها التطبيق. تأكد من الرمز من قائمة الشركات.`);
+  const c = x.code ? String(x.code) : undefined;
+  switch (name) {
+    case 'add_price_alert': {
+      const price = num(x.price); if (!(price > 0)) return bad('السعر لازم يكون رقم أكبر من صفر.');
+      return { ok: true, input: { code: c, price: +price.toFixed(3), purpose: ['buy', 'sell', 'note'].includes(x.purpose) ? x.purpose : 'note', note: clip(x.note, 100) }, msg: 'انحط التنبيه في التطبيق ✓ (لو الإشعارات مو مفعّلة على جواله، بيطلع له زر يفعّلها).' };
+    }
+    case 'remove_price_alerts': { const price = num(x.price); return { ok: true, input: { code: c, ...(price > 0 ? { price } : {}) }, msg: 'انشالت التنبيهات المطابقة ✓' }; }
+    case 'add_reminder': {
+      const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/.exec(String(x.when || ''));
+      if (!m) return bad('الوقت لازم يكون بالشكل YYYY-MM-DDTHH:MM بتوقيت الرياض.');
+      const at = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4] - 3, +m[5]);
+      if (!isFinite(at) || at < Date.now() - 60e3) return bad('هالوقت فات. اختر وقت جاي.');
+      if (at > Date.now() + 400 * 864e5) return bad('بعيد مرة. اختر وقت خلال سنة.');
+      const text = clip(String(x.text || '').trim(), 140); if (!text) return bad('اكتب نص التذكير.');
+      return { ok: true, input: { at: new Date(at).toISOString(), text, ...(c ? { code: c } : {}) }, msg: 'انحط التذكير ✓ وبيوصله إشعار في وقته (لو الإشعارات مفعّلة).' };
+    }
+    case 'remove_reminder': return x.id ? { ok: true, input: { id: clip(x.id, 40) }, msg: 'انشال التذكير ✓' } : bad('حدد رقم التذكير.');
+    case 'watchlist': return { ok: true, input: { action: x.action === 'remove' ? 'remove' : 'add', code: c }, msg: x.action === 'remove' ? 'انشال من المراقبة ✓' : 'انضاف للمراقبة ✓' };
+    case 'set_stop': {
+      if (ctx.owned.size && !ctx.owned.has(c)) return bad('هو ما يملك هالسهم، فما ينفع حد أمان له. تقدر تحط تنبيه سعر بداله.');
+      const price = x.price == null ? null : num(x.price); if (price != null && !(price > 0)) return bad('السعر لازم رقم أكبر من صفر أو null.');
+      return { ok: true, input: { code: c, price }, msg: price == null ? 'انشال حد الأمان ✓' : 'انحط حد الأمان ✓' };
+    }
+    case 'set_move_alert': { const p = [0, 3, 5, 7, 10].includes(num(x.percent)) ? num(x.percent) : null; return p == null ? bad('النسبة لازم وحدة من 0 أو 3 أو 5 أو 7 أو 10.') : { ok: true, input: { percent: p }, msg: 'تغيّر ✓' }; }
+    case 'open_screen': return ['today', 'money', 'market', 'help', 'alerts', 'settings', 'stock', 'scan'].includes(x.screen) ? { ok: true, input: { screen: x.screen, ...(c ? { code: c } : {}) }, msg: 'بتنفتح له الصفحة لما يخلص الرد.' } : bad('صفحة غير معروفة.');
+    case 'record_trade': {
+      const qty = Math.round(num(x.qty)), price = num(x.price);
+      if (!(qty > 0) || !(price > 0)) return bad('الكمية والسعر لازم أرقام أكبر من صفر.');
+      if (x.side === 'sell' && ctx.owned.size && !ctx.owned.has(c)) return bad('ما عنده هالسهم في التطبيق عشان يبيعه. اسأله يتأكد، أو يحدّث محفظته من صورة.');
+      return { ok: true, input: { code: c, side: x.side === 'sell' ? 'sell' : 'buy', qty, price }, msg: CONFIRM };
+    }
+    case 'set_cash': { const a = num(x.amount); return a >= 0 ? { ok: true, input: { amount: +a.toFixed(2) }, msg: CONFIRM } : bad('المبلغ لازم رقم صفر أو أكثر.'); }
+  }
+  return bad('أداة غير معروفة.');
+}
+export const _t = {};
 
 export const config = { path: '/api/ai' };
