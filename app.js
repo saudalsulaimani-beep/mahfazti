@@ -2525,15 +2525,20 @@ function aiContext() {
   L.push(`# تذكيرات بوقت: ${rm.length ? rm.map((r) => `[id=${r.id}] ${remWhen(r.at)}: ${r.text}`).join('، ') : 'ما فيه'}`);
   L.push(`# الإشعارات على جواله: ${apiBase() && pushOn() ? 'مفعّلة' : 'مو مفعّلة (التنبيهات والتذكيرات ما توصله والتطبيق مقفل لين يفعّلها: open_screen alerts)'}. تنبيه الحركة اليومية: ${S.moveAlert ?? 5 ? (S.moveAlert ?? 5) + '٪' : 'موقف'}.`);
   // تحليل الأسهم اللي تهمه
-  const codes = [...new Set([sheetState?.code, ...c.H.map((h) => h.code), ...(P.basket || []), ...S.watch.map((w) => w.code)].filter(Boolean))];
+  // وأي شركة ذكرها في آخر كلامه يروح تحليلها الكامل للمساعد
+  const said = CHAT.filter((m) => m.role === 'user').slice(-3).map((m) => m.text).join(' ');
+  const asked = TICK.filter((t) => said.includes(t.code) || (t.name.length > 2 && said.includes(t.name.split(' ')[0].length > 3 ? t.name.split(' ')[0] : t.name))).map((t) => t.code).slice(0, 6);
+  const codes = [...new Set([sheetState?.code, ...asked, ...c.H.map((h) => h.code), ...(P.basket || []), ...S.watch.map((w) => w.code)].filter(Boolean))];
   L.push('\n# تحليل الأسهم (من ملاحظات المحلل اليومية + أرقام السوق):');
-  for (const code of codes.slice(0, 16)) {
+  for (const code of codes.slice(0, 20)) {
     const q = Q(code), n = NOTES.notes?.[code];
     const parts = [`## ${q?.n || code} (${code}) — ${TICK.find((x) => x.code === code)?.sector || ''}`];
-    if (q) parts.push(`السعر ${fmt(q.p)}، أعلى/أدنى سنة ${fmt(q.h52)}/${fmt(q.l52)}، شهر ${perf(q, 21) == null ? '—' : perf(q, 21).toFixed(1) + '%'}، ٣ أشهر ${perf(q, 63) == null ? '—' : perf(q, 63).toFixed(1) + '%'}${q.div ? `، توزيع سنوي ${fmt(q.div)} (${(q.div / q.p * 100).toFixed(1)}%)` : ''}${q.pe ? '، مكرر الربحية ' + fmt(q.pe, 1) : ''}.`);
+    if (q) parts.push(`السعر ${fmt(q.p)}، أعلى/أدنى سنة ${fmt(q.h52)}/${fmt(q.l52)}، شهر ${perf(q, 21) == null ? '—' : perf(q, 21).toFixed(1) + '%'}، ٣ أشهر ${perf(q, 63) == null ? '—' : perf(q, 63).toFixed(1) + '%'}${q.div ? `، توزيع سنوي ${fmt(q.div)} (${(q.div / q.p * 100).toFixed(1)}%)` : ''}${FUND.f?.[code]?.pe > 0 ? '، مكرر الربحية ' + fmt(FUND.f[code].pe, 1) : ''}.`);
     if (n) parts.push(`الأساسيات: ${n.fund}. ${n.text}${n.bull?.length ? ' | يدعمه: ' + n.bull.join('؛ ') : ''}${n.bear?.length ? ' | يخوّف: ' + n.bear.join('؛ ') : ''}${n.watch ? ' | نراقب: ' + n.watch : ''}`);
     L.push(parts.join('\n'));
   }
+  L.push('\n# أسعار كل الشركات اللي يتابعها التطبيق (الرمز، الاسم، السعر، تغيّر آخر جلسة، تقييم التطبيق):');
+  L.push(TICK.map((t) => { const q = Q(t.code); if (!q) return ''; const d = dayChg(q), v = plainVerdict(buyView(t.code)); return `${t.code} ${t.name} ${fmt(q.p)} ${d ? sgnRaw(d.pct, 1) + '%' : ''} ${v ? v[1] : ''}`; }).filter(Boolean).join('\n'));
   return L.join('\n');
 }
 function strip(h) { const d = document.createElement('div'); d.innerHTML = String(h ?? ''); return d.textContent.replace(/\s+/g, ' ').trim(); }
