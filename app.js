@@ -14,6 +14,8 @@ const sgn = (n, d = 2) => `<bdi class="num">${sgnRaw(n, d)}</bdi>`;
 const pct = (n, d = 1) => `<bdi class="num">${n == null || !isFinite(n) ? '—' : sgnRaw(n, d) + '%'}</bdi>`;
 const num = (s) => `<bdi class="num">${s}</bdi>`;
 const dir = (n) => (n == null || Math.abs(n) < 0.005 ? 'flat' : n > 0 ? 'up' : 'down');
+// نص فيه أرقام بإشارة (‎-٥٠٪ أو +16%): نثبّت الإشارة قبل الرقم عشان ما تنقلب في الكلام العربي
+const escN = (t) => esc(t).replace(/(^|[^\d٠-٩#&])\u200e?([+\-−][\d٠-٩][\d٠-٩.,٫٬]*[%٪]?)/g, '$1<bdi dir="ltr">$2</bdi>');
 const uid = () => Math.random().toString(36).slice(2, 9);
 const COLORS = ['#E2B95E', '#7FD3B4', '#8FB8E8', '#E59A8C', '#C3A6E6', '#B9D77A', '#F0D9A2'];
 const KEY = 'mahfazti.v1';
@@ -275,15 +277,29 @@ function bigChart(q, bars, levels = []) {
 
 /* رسم اليوم (كل ٥ دقائق) وآخر ٥ أيام (كل ساعة) — يجي من المحرك (Netlify) */
 const INTRA = {};
+let intraP = null, intraAt = 0;
+function intraFile() {
+  if (!intraP || Date.now() - intraAt > (marketOpen() ? 90e3 : 1800e3)) {
+    intraAt = Date.now();
+    intraP = fetch(DATA + 'intra.json?t=' + Date.now(), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((j) => { if (!j) intraP = null; return j; });
+  }
+  return intraP;
+}
 async function loadIntra(code, r) {
   const k = code + '|' + r; if (INTRA[k]?.loading) return;
   INTRA[k] = { ...(INTRA[k] || {}), loading: true };
-  try {
+  const pre = await intraFile(), I = pre?.q?.[code]?.[r === '1d' ? 'd' : 'w'];
+  if (I?.m?.length > 1) {
+    const q = Q(code), t = I.m.map((m) => I.b + m * 60);
+    INTRA[k] = { t, c: I.c, p: q?.p ?? null, pc: q?.pc ?? null, at: Date.now() };
+  } else try {
+    if (!apiBase()) throw 0;
     const res = await fetch(`${apiBase()}/api/chart?code=${encodeURIComponent(code)}&r=${r}`, { cache: 'no-store' });
     if (!res.ok) throw 0; const d = await res.json(); if (!d.t) throw 0;
     INTRA[k] = { ...d, at: Date.now() };
   } catch { INTRA[k] = { err: true, at: Date.now() }; }
-  if (sheetState?.code === code && (sheetState.rng === r)) renderSheet();
+  if (sheetState?.code === code && (sheetState.rng === r)) refreshSheet();
 }
 const RNG = [['1d', 'اليوم'], ['5d', '٥ أيام'], [22, 'شهر'], [65, '٣ أشهر'], [130, '٦ أشهر'], [250, 'سنة']];
 function chartBlock(code, st, levels = []) {
@@ -291,9 +307,8 @@ function chartBlock(code, st, levels = []) {
   let body = '', extra = '';
   if (r === '1d' || r === '5d') {
     const I = INTRA[code + '|' + r];
-    if (!apiBase()) body = `<div class="explain ch-need">⏱️ رسم اليوم بالدقيقة وسعر كل ساعة يحتاجون «المحرك» (Netlify).<br>اربطه مرة وحدة من ⚙️ الإعدادات ← «التنبيهات والمحرك».</div>`;
-    else {
-      if (!I || (!I.loading && (I.err ? Date.now() - I.at > 15e3 : marketOpen() && Date.now() - I.at > 60e3))) loadIntra(code, r);
+    {
+      if (!I || (!I.loading && (I.err ? Date.now() - I.at > 60e3 : marketOpen() && Date.now() - I.at > 60e3))) loadIntra(code, r);
       if (!I?.t?.length) body = I?.err ? '<div class="explain">ما قدرت أجيب أسعار اليوم الحين. جرّب بعد شوي.</div>' : '<div class="loading"><span class="spin"></span> أجيب أسعار اليوم…</div>';
       else {
         const one = r === '1d';
@@ -429,7 +444,7 @@ async function fetchApiQuotes() {
       Object.assign(q, { p: +x.p.toFixed(2), pc: x.pc ?? q.pc, dh: x.dh ?? q.dh, dl: x.dl ?? q.dl, v: x.v ?? q.v, t: x.t, stale: false });
       if (x.t > maxT) maxT = x.t; n++;
     }
-    M.marketTime = maxT; if (n) { checkLocal(); render(); if (sheetState && ['shold', 'detail'].includes(sheetState.type) && !document.querySelector('#sheet input:focus')) renderSheet(); }
+    M.marketTime = maxT; if (n) { checkLocal(); render(); }
     return n > 0;
   } catch { return false; }
 }
@@ -804,8 +819,9 @@ function analyze(code) {
 /* مستويات الشراء: منطقة دخول، وقف، هدف — كلها من حركة السعر الفعلية
    صاعد (فوق متوسط ٥٠): الدخول عند الرجوع لمتوسط ٢٠ يوم
    هابط: الدخول قرب أدنى سعر بآخر ٢٠ جلسة (دعم) — ولا تلحق السهم */
-function tick(p) { return p < 10 ? 0.01 : p < 25 ? 0.02 : p < 50 ? 0.05 : p < 100 ? 0.1 : 0.2; }
-function rnd(v, up) { const t = tick(v); return +((up ? Math.ceil(v / t) : Math.floor(v / t)) * t).toFixed(2); }
+/* أصغر حركة سعر مسموحة في السوق (نظام تداول من ٢٩ يونيو ٢٠٢٥). أي سعر أمر برا هالخطوات ينرفض */
+function tick(p) { return p < 25 ? 0.01 : p < 50 ? 0.02 : p < 100 ? 0.05 : p < 250 ? 0.1 : p < 500 ? 0.2 : 0.5; }
+function rnd(v, up) { const t = tick(v), k = v / t; return +((up ? Math.ceil(k - 1e-6) : Math.floor(k + 1e-6)) * t).toFixed(2); }
 function levels(q) {
   const c = q?.c; if (!c || c.length < 25 || !q.p) return null;
   const p = q.p, l20 = Math.min(...c.slice(-20)), h20 = Math.max(...c.slice(-20)), m20 = sma(c, 20), m50 = sma(c, 50) ?? m20;
@@ -1036,7 +1052,7 @@ function analysisBlock(a) {
     ${a.CL ? `<details class="cl"><summary>قائمة فحص المحلل: <b>${num(a.CL.pass)} ✓</b> · <b>${num(a.CL.fail)} ✗</b> من ${num(a.CL.known)} <span class="explain">(اضغط للتفاصيل)</span></summary>
       <div class="cl-list">${a.CL.C.map((c) => `<div class="cl-row"><span class="ck ${c.ok === 1 ? 'up' : c.ok === -1 ? 'down' : 'flat'}">${c.ok === 1 ? '✓' : c.ok === -1 ? '✗' : '–'}</span><div class="cl-main"><div class="cl-top"><b>${c.k}</b><bdi class="clv">${esc(c.val)}</bdi></div><div class="whyline">${c.why}</div></div></div>`).join('')}</div>
       <div class="an-date" style="margin-top:6px">بيانات مالية من Yahoo Finance · ${num((FUND.updatedAt || '').slice(0, 10))}</div></details>` : ''}
-    ${a.note?.watch ? `<div class="watchbox"><b>وش يحسم:</b> ${esc(a.note.watch)}</div>` : ''}
+    ${a.note?.watch ? `<div class="watchbox"><b>وش يحسم:</b> ${escN(a.note.watch)}</div>` : ''}
     ${a.own ? ownerBox(a) : ''}
     <ul class="factors">${a.F.map((f) => `<li><span class="fs ${f.s > 0 ? 'up' : f.s < 0 ? 'down' : 'flat'}">${f.s > 0 ? '+' : f.s < 0 ? '−' : '•'}</span><b>${f.k}:</b> ${f.t}</li>`).join('')}</ul>
     ${(() => { const b = buyView(a.code); const L = b?.L; if (!L) return '';
@@ -1044,7 +1060,7 @@ function analysisBlock(a) {
         : `<div class="lv-box"><div><span class="vchip ${b.tone}">${b.label}</span></div>
           <div class="lv-grid"><div><span>ادخل عند</span><b>${num(fmt(L.entry))}</b></div><div><span>وقف خسارة</span><b class="down-t">${num(fmt(L.stop))}</b></div><div><span>هدف أول</span><b class="up-t">${num(fmt(L.target))}</b></div></div>
           <div class="explain">${b.why} المكسب المتوقع ${num(((L.target - L.entry) / L.entry * 100).toFixed(1) + '%')} مقابل مخاطرة ${num(((L.entry - L.stop) / L.entry * 100).toFixed(1) + '%')}.</div>${buySetupLine(a.code, L)}</div>`; })()}
-    ${a.note ? `<div class="an-note">${esc(a.note.text)}<div class="an-date">ملاحظة مكتوبة بتاريخ ${num(NOTES.updated || '')}</div></div>` : ''}
+    ${a.note ? `<div class="an-note">${escN(a.note.text)}<div class="an-date">ملاحظة مكتوبة بتاريخ ${num(NOTES.updated || '')}</div></div>` : ''}
     <div class="an-date">تحليل آلي من الأرقام، مو توصية مرخصة. القرار لك.</div>
   </section>`;
 }
@@ -1058,16 +1074,26 @@ function render() {
   if (simple && !SIMPLE_VIEWS.includes(view)) view = 'today';
   if (!simple && SIMPLE_VIEWS.includes(view)) view = 'steps';
   document.body.classList.toggle('simple', simple);
+  const keepOpen = openState(v, lastView === view); lastView = view;
   v.innerHTML = ({ today: vToday, money: vMoney, smarket: vSMarket, help: vHelp, steps: vSteps, home: vHome, holdings: vHoldings, market: vMarket, watch: vWatch, learn: vLearn }[view] || vToday)();
   document.querySelectorAll('#tabbar button').forEach((b) => { if (b.dataset.v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  keepOpen();
   refreshSheet();
   glossify(v);
+}
+let lastView = null;
+// نتذكر أي «تفاصيل» فاتحها، ونرجعها مثل ما كانت بعد إعادة الرسم
+function openState(root, same) {
+  const key = (d, i) => (d.closest('[data-key]')?.dataset.key || i) + '|' + (d.querySelector('summary')?.textContent || '').slice(0, 30);
+  const map = new Map(); if (same) root.querySelectorAll('details').forEach((d, i) => map.set(key(d, i), d.open));
+  return () => root.querySelectorAll('details').forEach((d, i) => { const k = key(d, i); if (map.has(k)) d.open = map.get(k); });
 }
 // تحديث الأسعار يعيد رسم النافذة المفتوحة، إلا الشات وقراءة الصورة وأي خانة تكتب فيها (عشان ما ينمسح كلامك)
 function refreshSheet() {
   if (!sheetState || ['ai', 'scan', 'fill', 'holding', 'watch', 'import'].includes(sheetState.type)) return;
   if (document.querySelector('#sheet input:focus, #sheet textarea:focus, #sheet select:focus')) return;
-  renderSheet();
+  const sh = $('#sheet'), y = sh.scrollTop, back = openState(sh, true);
+  renderSheet(); back(); sh.scrollTop = y;
 }
 
 function vHome() {
@@ -1158,7 +1184,7 @@ function dailyPlan(c) {
   return `<section class="plan">
     <div class="pl-h"><h2>خطة اليوم</h2><span class="meta">${dayName} · تتحدث مع كل سعر جديد</span></div>
     <div class="pl-mood ${mood.t}"><b>${mood.s}</b> · تاسي ${pct(td?.pct, 2)} · ${num(ups)} سهم طالع و${num(downs)} نازل<div class="whyline">${mood.d}</div></div>
-    ${NOTES.market ? `<div class="an-note">${esc(NOTES.market)}<div class="an-date">أخبار السوق · ${num(NOTES.updated || '')}</div></div>` : ''}
+    ${NOTES.market ? `<div class="an-note">${escN(NOTES.market)}<div class="an-date">أخبار السوق · ${num(NOTES.updated || '')}</div></div>` : ''}
     <h3 class="pl-sub">١. أسهمك</h3>${own || '<div class="whyline">ما عندك أسهم.</div>'}
     <h3 class="pl-sub">٢. فرص الشراء</h3>${S.plan?.approved ? '<div class="whyline">خطتك شغالة: الشراء من سلة الجودة بس، وتلقاه في «خطواتي». الفرص في تبويب «السوق» للتعلّم، مو جزء من خطتك.</div>' : (buys || '<div class="whyline">ما فيه فرصة قوية اليوم. خلك كاش، وهذا قرار بحد ذاته.</div>')}
     <h3 class="pl-sub">قواعد المحلل لليوم</h3>${veteranRules(c, weak)}
@@ -1170,7 +1196,7 @@ function dailyPlan(c) {
    ٣ تبويبات: اليوم، فلوسي، مساعدة — بدون مصطلحات. التفاصيل كلها في «الوضع المتقدم». */
 let simple = (() => { try { return localStorage.getItem('mahfazti.mode') !== 'advanced'; } catch { return true; } })();
 const SIMPLE_VIEWS = ['today', 'money', 'smarket', 'help'];
-let smSort = 'best';
+let smSort = 'best', smLimit = 15;
 const ICONS = {
   today: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
   money: '<path d="M3 7a2 2 0 0 1 2-2h13v2"/><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 13.5h2"/>',
@@ -1216,15 +1242,19 @@ function orderForm(s) {
     <div class="of-send">وبعدها اضغط «إرسال» وأكّد ✓</div>
   </div>`;
 }
-function simpleStep(s, i) {
+let openStep = null; // الخطوة المفتوحة: إذا ما اختار، أول خطوة باقية
+function simpleStep(s, i, open = true) {
   const P = s.plain || { title: s.title, why: s.why };
   let btns = '';
   if (s.kind === 'check') btns = `<button class="btn pri big" data-act="step-ok" data-id="${s.id}">✓ تأكدت</button>`;
   else if (s.kind === 'confirm') btns = `<button class="btn pri big" data-act="s-done" data-id="${s.id}">✓ إيه انباعت</button><button class="btn" data-act="step-skip" data-id="${s.id}">لا، للحين</button>`;
   else if (s.resting) btns = `<button class="btn pri big" data-act="step-placed" data-id="${s.id}">✓ حطيت الطلب</button><button class="btn" data-act="s-done" data-id="${s.id}">انباعت على طول</button>`;
   else if (s.kind === 'order') btns = `<button class="btn pri big" data-act="s-done" data-id="${s.id}">✓ سويتها</button><button class="btn" data-act="step-skip" data-id="${s.id}">ما قدرت اليوم</button>`;
-  return `<article class="s-step ${s.tone}">
-    <div class="s-step-top"><span class="s-step-n">${s.kind === 'wait' ? '⏳' : num(i + 1)}</span><h3>${P.title}</h3></div>
+  const n = s.kind === 'wait' ? '⏳' : num(i + 1);
+  if (!open) return `<button class="s-step s-fold ${s.tone}" data-act="step-open" data-id="${s.id}" aria-expanded="false">
+    <span class="s-step-n">${n}</span><span class="s-fold-t"><b>${P.title}</b>${s.kind === 'order' ? `<small>${num(s.qty)} سهم بسعر ${num(fmt(s.price))}</small>` : ''}</span><span class="s-fold-a">افتح</span></button>`;
+  return `<article class="s-step ${s.tone}" data-key="${s.id}">
+    <div class="s-step-top"><span class="s-step-n">${n}</span><h3>${P.title}</h3></div>
     <div class="s-why">${P.why}</div>
     ${s.kind === 'order' ? orderForm(s) + `<div class="s-tip">💡 ${s.side === 'buy' ? 'هذا أغلى سعر نقبله، وغالباً بتشتري بأرخص منه.' : 'هذا أرخص سعر نقبله، وغالباً بتبيع بأغلى منه.'} حط الطلب بعد الساعة ١٠:١٥ الصبح.</div>` : ''}
     ${s.tm ? `<div class="s-tip tm-line">${s.tm}</div>` : ''}
@@ -1235,6 +1265,14 @@ function simpleStep(s, i) {
   </article>`;
 }
 const PLAIN_CL = ['سعرها معقول مقارنة بشبيهاتها', 'تربح كويس من فلوس مساهمينها', 'أرباحها تزيد', 'ديونها قليلة', 'توزع أرباح وتقدر تستمر فيها', 'سعرها صاعد على المدى الطويل', 'المحللين يتوقعون لها صعود'];
+const PLAIN_NO = ['سعرها غالي مقارنة بشبيهاتها', 'ربحها ضعيف مقارنة بفلوس مساهمينها', 'أرباحها تنقص', 'ديونها عالية', 'توزيعاتها ضعيفة أو ما تقدر تستمر فيها', 'سعرها نازل على المدى الطويل', 'المحللين يتوقعون سعرها ينزل'];
+// سبب التقييم بكلام بسيط: أهم شي لها وأهم شي عليها
+function plainWhy(b) {
+  const C = b?.a?.CL?.C; if (!C) return '';
+  const pick = (ok, T, n) => [5, 2, 0, 3, 4, 1, 6].filter((i) => C[i]?.ok === ok).slice(0, n).map((i) => (i === 0 && C[0].val === 'خسرانة' ? 'الشركة خسرانة حالياً' : T[i]));
+  const g = pick(1, PLAIN_CL, 2), r = pick(-1, PLAIN_NO, 2);
+  return `${g.length ? `<div class="pw"><i class="up-t">✓</i> ${g.join('، ')}</div>` : ''}${r.length ? `<div class="pw"><i class="down-t">✗</i> ${r.join('، ')}</div>` : ''}`;
+}
 function plainVerdict(b) {
   if (!b || b.own) return null; const l = b.label || '';
   if (l.startsWith('كويس للشراء الحين')) return ['gain', 'كويس'];
@@ -1261,22 +1299,22 @@ function marketCard(full) {
   return `<section class="s-card s-mkt"><div class="s-mkt-top"><b>📊 السوق ${ses.live ? 'اليوم' : 'آخر جلسة'}</b>${t ? `<span class="chg ${dir(td?.pct)}">${pct(td?.pct, 2)}</span>` : ''}</div>
     <div>المؤشر العام (تاسي): <b>${num(fmt(t?.p, 0))}</b> · ${num(ups)} سهم طلع و${num(downs)} نزل</div>
     <div class="s-sub">${mood}</div>
-    ${NOTES.market ? `<div class="s-news">📰 ${esc(NOTES.market)}<div class="an-date">أخبار ${num(NOTES.updated || '')}</div></div>` : ''}
+    ${NOTES.market ? `<div class="s-news">📰 ${escN(NOTES.market)}<div class="an-date">أخبار ${num(NOTES.updated || '')}</div></div>` : ''}
     ${full ? '' : '<button class="linkbtn" data-v="smarket">شوف السوق كامل ←</button>'}
   </section>`;
 }
 function plainAnalysis(code, compact) {
   const a = analyze(code); if (!a) return '';
   const b = buyView(code), pv = plainVerdict(b), CL = a.CL;
-  const li = (L) => L.map((x) => `<li>${esc(x)}</li>`).join('') || '<li>ما فيه سبب واضح حالياً</li>';
+  const li = (L) => L.map((x) => `<li>${escN(x)}</li>`).join('') || '<li>ما فيه سبب واضح حالياً</li>';
   return `<div class="pa">
-    ${!compact && pv ? `<div class="pa-v"><span class="vchip ${pv[0]}">${pv[1]}</span><div class="s-sub">${b.why}</div></div>` : ''}
+    ${!compact && pv ? `<div class="pa-v"><span class="vchip ${pv[0]}">${pv[1]}</span>${plainWhy(b)}<details class="s-nums"><summary>بالأرقام</summary><div class="s-sub">${b.why}</div></details></div>` : ''}
     <div class="bb"><div class="bb-col up"><b>↑ ليش ممكن يطلع</b><ul>${li(a.bull.slice(0, compact ? 2 : 4))}</ul></div>
       <div class="bb-col down"><b>↓ ليش ممكن ينزل</b><ul>${li(a.bear.slice(0, compact ? 2 : 4))}</ul></div></div>
     ${CL ? (compact ? `<div class="s-sub">فحص الشركة: نجحت في ${num(CL.pass)} من ${num(CL.known)} فحوصات</div>`
-      : `<div class="pa-cl"><b>فحص الشركة: نجحت في ${num(CL.pass)} من ${num(CL.known)}</b>${CL.C.map((c, i) => `<div class="pa-row"><span class="ck ${c.ok === 1 ? 'up' : c.ok === -1 ? 'down' : 'flat'}">${c.ok === 1 ? '✓' : c.ok === -1 ? '✗' : '–'}</span><span>${PLAIN_CL[i]}</span><small>${esc(c.val)}</small></div>`).join('')}</div>`) : ''}
-    ${a.note?.watch ? `<div class="watchbox"><b>وش يحسم:</b> ${esc(a.note.watch)}</div>` : ''}
-    ${a.note && !compact ? `<div class="an-note">📰 ${esc(a.note.text)}<div class="an-date">${num(NOTES.updated || '')}</div></div>` : ''}
+      : `<div class="pa-cl"><b>فحص الشركة: نجحت في ${num(CL.pass)} من ${num(CL.known)}</b>${CL.C.map((c, i) => `<div class="pa-row"><span class="ck ${c.ok === 1 ? 'up' : c.ok === -1 ? 'down' : 'flat'}">${c.ok === 1 ? '✓' : c.ok === -1 ? '✗' : '–'}</span><span>${PLAIN_CL[i]}</span><small>${escN(c.val)}</small></div>`).join('')}</div>`) : ''}
+    ${a.note?.watch ? `<div class="watchbox"><b>وش يحسم:</b> ${escN(a.note.watch)}</div>` : ''}
+    ${a.note && !compact ? `<div class="an-note">📰 ${escN(a.note.text)}<div class="an-date">${num(NOTES.updated || '')}</div></div>` : ''}
   </div>`;
 }
 function chartLines(code) {
@@ -1315,7 +1353,7 @@ function vSMarket() {
   const heat = (ch) => { const k = Math.round((Math.min(Math.abs(ch) / 3, 1) * 0.85 + 0.15) * 60); return `background:color-mix(in srgb,var(--${ch >= 0 ? 'gain' : 'loss'}) ${k}%,var(--surface))`; };
   const line = (t) => { const b = BV[t.code] || buyView(t.code), pv = plainVerdict(b), r = planRole(t.code);
     const chip = r ? `<span class="vchip ${r[0]}">${r[1]}</span>` : pv ? `<span class="vchip ${pv[0]}">${pv[1]}</span>` : '';
-    return `<div class="buyline">${chip}</div>${!r && b ? `<div class="whyline">${b.why}</div>` : ''}`; };
+    return `<div class="buyline">${chip}</div>${b ? `<div class="whyline">${plainWhy(b)}</div>` : ''}`; };
   const W = S.watch.map((w) => ({ code: w.code, name: Q(w.code)?.n || w.name || w.code, q: Q(w.code) })).filter((w) => w.q);
   return `${marketCard(true)}
     ${S.plan?.approved ? '<div class="s-sub" style="padding:0 4px">خطتك تشتري من سلّتك بس. هذي الصفحة عشان تعرف وش يصير في السوق.</div>' : ''}
@@ -1325,7 +1363,8 @@ function vSMarket() {
     <section class="sec"><div class="sec-h"><h2>كل الأسهم</h2><span class="meta">${num(L.length)} سهم</span></div>
       <label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="mktSearch" type="search" placeholder="ابحث باسم الشركة أو الرمز" value="${esc(mktQuery)}" autocomplete="off"></label>
       <div class="chips">${[['best', 'الأفضل'], ['up', 'الطالعة اليوم'], ['down', 'النازلة اليوم'], ['yld', 'أعلى توزيعات']].map(([k, l]) => `<button class="chip" data-act="smsort" data-k="${k}" aria-pressed="${smSort === k}">${l}</button>`).join('')}${mktSector ? `<button class="chip" data-act="sector" data-k="" aria-pressed="true">✕ ${esc(mktSector)}</button>` : ''}</div>
-      <div class="list">${L.slice(0, 150).map((t) => row(t.code, t.name, t.q, null, line(t)).replace('data-act="detail"', 'data-act="shold"')).join('') || '<div class="calm">ما فيه نتائج</div>'}</div>
+      <div class="list">${L.slice(0, smLimit).map((t) => row(t.code, t.name, t.q, null, line(t)).replace('data-act="detail"', 'data-act="shold"')).join('') || '<div class="calm">ما فيه نتائج</div>'}</div>
+      ${L.length > smLimit ? `<button class="btn block" data-act="smmore">اعرض أكثر (باقي ${num(L.length - smLimit)})</button>` : ''}
     </section>
     <div class="note">«كويس» و«راقب» و«ابتعد» قراءة آلية من الأرقام والأخبار، مو وعد بربح.</div>${foot()}`;
 }
@@ -1353,6 +1392,7 @@ function vToday() {
   if (!P.approved) return moveCard() + top + firedCard() + alertsEntry() + marketCard(false) + simpleIntro(c);
   syncPlan();
   const steps = planSteps(c), act = steps.filter((x) => x.kind !== 'wait');
+  const cur = act.some((x) => x.id === openStep) ? openStep : act[0]?.id;
   const stale = M?.marketTime && Date.now() / 1000 - M.marketTime > 4 * 86400;
   const mo = P.month; const nextM = AR_MONTHS[+ses.key.slice(5, 7) % 12];
   return `${moveCard()}${top}
@@ -1361,9 +1401,10 @@ function vToday() {
     ${marketCard(false)}
     <section class="s-head"><h2>${act.length ? 'وش تسوي اليوم؟' : 'اليوم ما عليك شي ✓'}</h2>
       <div class="s-sub">${ses.live ? 'جلسة اليوم' : 'الجلسة الجاية'}: ${ses.label}${act.length ? ` · ${num(act.length)} ${act.length === 1 ? 'خطوة' : 'خطوات'} بالترتيب` : ''}</div></section>
-    ${steps.length ? steps.map(simpleStep).join('') : '<div class="s-calm"><div class="s-big">☕</div><b>ارتاح</b><div>ما فيه شي تسويه. وإذا صار شي بقول لك الساعة ١٠ الصبح.</div></div>'}
+    ${act.length > 1 ? '<div class="s-sub s-how">سوّ الخطوة المفتوحة، ولما تخلص اضغط زرها وتنفتح لك اللي بعدها.</div>' : ''}
+    ${steps.length ? steps.map((x, i) => simpleStep(x, i, act.length < 2 || x.kind === 'wait' || x.id === cur)).join('') : '<div class="s-calm"><div class="s-big">☕</div><b>ارتاح</b><div>ما فيه شي تسويه. وإذا صار شي بقول لك الساعة ١٠ الصبح.</div></div>'}
     ${specCard(c)}
-    <div class="s-next">📅 ${mo?.picks?.length && !mo.picks.every((x) => x.done) ? `شراء ${ses.monthName}: ${mo.picks.map((x) => esc(Q(x.code)?.n || x.code)).join(' و')}` : `الشراء الجاي: أول جلسة في ${nextM}`}<br>☀️ ملخص كل يوم تداول الساعة ١٠ الصبح<br>🔔 تنبيهات أسعارك ${apiBase() && pushOn() ? 'توصلك أول ما يوصل السعر' : 'تحتاج تفعيل (فوق)'}<br>🔄 الأسعار تتحدث ${apiBase() ? 'كل ٣٠ ثانية' : 'كل دقيقة'} وقت السوق</div>
+    <div class="s-next">📅 ${mo?.picks?.length && !mo.picks.every((x) => x.done) ? `شراء ${ses.monthName}: ${mo.picks.map((x) => esc(Q(x.code)?.n || x.code)).join(' و')}` : `الشراء الجاي: أول جلسة في ${nextM}`}<br>☀️ ملخص كل يوم تداول الساعة ١٠ الصبح<br>🔔 تنبيهات أسعارك ${apiBase() && pushOn() ? 'توصلك خلال دقايق من وصول السعر' : 'تحتاج تفعيل (فوق)'}<br>🔄 الأسعار تتحدث كل دقيقة تقريباً وقت السوق</div>
     ${foot()}`;
 }
 function vMoney() {
@@ -1545,6 +1586,11 @@ function syncPlan() {
       changed = true;
     }
   }
+  for (const [code, E] of Object.entries(P.exits)) {
+    const q = Q(code), placed = P.steps[`exit-${code}`]?.s === 'placed'; if (placed || !E.sellAt) continue;
+    let v = rnd(E.sellAt, true); if (q?.pc && v > q.pc * 1.095) v = rnd(q.pc * 1.095);
+    if (v !== E.sellAt) { E.sellAt = v; changed = true; }
+  }
   Object.keys(P.exits).forEach((code) => { if (!S.holdings.find((h) => h.code === code)) { delete P.exits[code]; changed = true; } });
   if (changed) save();
 }
@@ -1608,7 +1654,7 @@ function planSteps(c) {
   const hidden = (id) => st(id)?.s === 'done' || st(id + '#skip')?.d === ses.date;
   const nm = (code) => Q(code)?.n || S.holdings.find((h) => h.code === code)?.name || code;
   let dirty = false;
-  const px = (id, v) => { const k = id + '#px', r = P.steps[k]; if (r && r.d === ses.date) return r.v; P.steps[k] = { d: ses.date, v }; dirty = true; return v; };
+  const px = (id, v) => { const k = id + '#px', r = P.steps[k]; if (r && r.d === ses.date) return rnd(r.v); P.steps[k] = { d: ses.date, v }; dirty = true; return v; };
   if (!st('check-orders')) out.push({ id: 'check-orders', kind: 'check', tone: 'warn', title: 'افتح «الأوامر» في الأهلي تداول وتأكد ما فيه أوامر قديمة معلقة',
     why: 'أي سهم كميته «معلقة» ما تقدر تبيعه لين تلغي أمره القديم. إذا لقيت أمر ما تعرفه أو ما تبيه، ألغه. هذي خطوة مرة وحدة بس.',
     plain: { title: 'قبل كل شي: تأكد ما عندك طلبات قديمة', why: 'افتح «الأوامر» في الأهلي تداول. لو لقيت طلب قديم ما تعرفه، ألغه. تسويها مرة وحدة بس.' } });
@@ -2209,13 +2255,15 @@ document.addEventListener('click', async (e) => {
     case 'mode-adv': setMode(true); break;
     case 'mode-simple': setMode(false); break;
     case 'shold': openSheet({ type: 'shold', code: t.dataset.code }); break;
-    case 'smsort': smSort = t.dataset.k; render(); break;
+    case 'smsort': smSort = t.dataset.k; smLimit = 15; render(); break;
+    case 'smmore': smLimit += 30; render(); break;
     case 'watch-add': if (!S.watch.some((w) => w.code === t.dataset.code)) S.watch.push({ id: uid(), code: t.dataset.code }); save(); renderSheet(); render(); toast('أضفته للمراقبة 👀'); break;
     case 'watch-del': S.watch = S.watch.filter((w) => w.code !== t.dataset.code); save(); renderSheet(); render(); toast('شلته من المراقبة'); break;
     case 's-done': { const stp = planSteps(calc()).find((x) => x.id === t.dataset.id); if (stp) openSheet({ type: 'sdone', step: stp }); break; }
     case 'sdone-same': applyFill(st.step, st.step.qty, likelyPx(st.step)); closeSheet(); render(); toast('تمام! حدّثت فلوسك ✓'); break;
     case 'sdone-edit': st.edit = true; renderSheet(); break;
     case 'copy-val': { const val = t.dataset.val; try { await navigator.clipboard.writeText(val); toast('انسخ: ' + val); } catch { toast(val); } break; }
+    case 'step-open': openStep = t.dataset.id; render(); document.querySelector(`[data-key="${openStep}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }); break;
     case 'step-ok': S.plan.steps[t.dataset.id] = { s: 'done', d: session().date }; save(); render(); break;
     case 'step-skip': S.plan.steps[t.dataset.id + '#skip'] = { s: 'skip', d: session().date }; save(); render(); toast('تمام، بنرجع لها الجلسة الجاية'); break;
     case 'step-placed': {
@@ -2246,7 +2294,7 @@ document.addEventListener('click', async (e) => {
     case 'keep-holding': { const h = S.holdings.find((x) => x.code === t.dataset.code); if (h) { h.keep = true; delete S.plan.exits[h.code]; save(); render(); toast('طلّعته من الخطة، ما راح أطلب منك تبيعه'); } break; }
     case 'stop-plan': if (!st.confirmStop) { st.confirmStop = true; renderSheet(); break; } S.plan = planDefaults(); save(); closeSheet(); render(); toast('وقفت الخطة'); break;
     case 'sort': mktSort = t.dataset.k; render(); break;
-    case 'sector': mktSector = mktSector === t.dataset.k && t.classList.contains('tile') ? '' : t.dataset.k; render(); break;
+    case 'sector': smLimit = 15; mktSector = mktSector === t.dataset.k && t.classList.contains('tile') ? '' : t.dataset.k; render(); break;
     case 'copy': { const ta = $('#f-backup'); try { await navigator.clipboard.writeText(ta.value); toast('انسخت'); } catch { ta.select(); toast('حدد النص وانسخه'); } break; }
     case 'restore': {
       try { const d = JSON.parse($('#f-restore').value); if (!Array.isArray(d.holdings)) throw 0; S = Object.assign(blank(), d); save(); closeSheet(); render(); toast('تم الاسترجاع'); }
@@ -2276,7 +2324,7 @@ document.addEventListener('input', (e) => {
     $('#calcOut').innerHTML = calcOut(n, +box.dataset.price, L, +box.dataset.div); return;
   }
   if (e.target.id === 'mktSearch') {
-    mktQuery = e.target.value; const pos = e.target.selectionStart; render();
+    mktQuery = e.target.value; smLimit = 15; const pos = e.target.selectionStart; render();
     const el = $('#mktSearch'); if (el) { el.focus(); el.setSelectionRange(pos, pos); }
   }
   if (e.target.id === 'al-price') {
@@ -2311,7 +2359,7 @@ document.addEventListener('submit', (e) => {
     S.alerts = S.alerts || [];
     S.alerts.push({ id: uid(), code: st.code, op: q?.p && pr < q.p ? '<=' : '>=', price: pr, act: st.act || 'note', note: g('al-note'), on: true, rev: 1, at: new Date().toISOString() });
     save(); syncSoon(); st.price = ''; st.note = ''; renderSheet(); render();
-    toast(apiBase() && pushOn() ? 'انحفظ ✓ بيوصلك إشعار أول ما يوصل' : 'انحفظ ✓ فعّل الإشعارات عشان يوصلك وهو مقفول'); return;
+    toast(apiBase() && pushOn() ? 'انحفظ ✓ بيوصلك إشعار خلال دقايق من وصوله' : 'انحفظ ✓ فعّل الإشعارات عشان يوصلك وهو مقفول'); return;
   }
   if (e.target.id === 'apiForm') {
     let v = g('f-api'); if (v && !/^https?:\/\//.test(v)) v = 'https://' + v;
@@ -2584,7 +2632,7 @@ function remWhen(iso) {
   const dd = Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())) / 864e5);
   const day = dd === 0 ? 'اليوم' : dd === 1 ? 'بكرة' : dd === -1 ? 'أمس' : dd > 1 && dd < 7 ? WDAYS[d.getUTCDay()] : `${WDAYS[d.getUTCDay()]} ${ad(d.getUTCDate())}/${ad(d.getUTCMonth() + 1)}`;
   let h = d.getUTCHours(); const mi = d.getUTCMinutes(); const pm = h >= 12; h = h % 12 || 12;
-  return `${day} الساعة ${ad(h)}${mi ? ':' + ad(String(mi).padStart(2, '0')) : ''} ${h === 12 && !pm ? 'بالليل' : pm ? (d.getUTCHours() < 17 ? 'الظهر/العصر' : 'المساء') : 'الصبح'}`;
+  return `${day} الساعة ${ad(h)}${mi ? ':' + ad(String(mi).padStart(2, '0')) : ''} ${h === 12 && !pm ? 'بالليل' : pm ? (d.getUTCHours() < 15 ? 'الظهر' : d.getUTCHours() < 18 ? 'العصر' : 'المساء') : 'الصبح'}`;
 }
 const cname = (c) => Q(c)?.n || TICK.find((t) => t.code === c)?.name || c;
 const SCREENS = { today: 'صفحة اليوم', money: 'فلوسي', market: 'السوق', help: 'المساعدة', alerts: 'التنبيهات', settings: 'الإعدادات', stock: 'صفحة السهم', scan: 'تحديث المحفظة من صورة' };

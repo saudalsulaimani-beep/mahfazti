@@ -530,3 +530,14 @@ select{font:inherit;width:100%;padding:9px 10px;border-radius:10px;border:1px so
   display:flex;flex-direction:column;gap:6px;line-height:1.7;animation:up .2s}
 .tip[hidden]{display:none}
 .tip b{color:var(--pine);font-size:1.05rem}
+
+/* الخطوات المطوية */
+.s-fold{flex-direction:row;align-items:center;text-align:start;width:100%;font:inherit;color:inherit;border-inline:0;border-bottom:0;cursor:pointer;padding:12px 16px}
+.s-fold .s-step-n{background:var(--surface-3);color:var(--fg)}
+.s-fold-t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;line-height:1.5}
+.s-fold-t small{color:var(--muted);font-size:.85rem}
+.s-fold-a{color:var(--pine);font-weight:700;font-size:.85rem}
+.s-how{padding:0 4px}
+.s-step[data-key]{scroll-margin-top:84px}
+.pw{line-height:1.6}.pw i{font-style:normal;font-weight:700}
+.s-nums summary{font-size:.85rem;color:var(--muted)}

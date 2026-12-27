@@ -18,3 +18,42 @@
   for = "/*.html"
   [headers.values]
     Cache-Control = "no-cache"
+
+# ملفات الواجهة تجي من نسخة GitHub مباشرة، فأي تحديث للتطبيق يوصل لحاله بدون رفع جديد على Netlify.
+# (المساعد والتنبيهات تبقى دوال هنا، وتحتاج رفع لو تغيّرت هي)
+
+[[redirects]]
+  from = "/"
+  to = "https://saudalsulaimani-beep.github.io/mahfazti/"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/index.html"
+  to = "https://saudalsulaimani-beep.github.io/mahfazti/"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/app.js"
+  to = "https://saudalsulaimani-beep.github.io/mahfazti/app.js"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/app.css"
+  to = "https://saudalsulaimani-beep.github.io/mahfazti/app.css"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/sw.js"
+  to = "https://saudalsulaimani-beep.github.io/mahfazti/sw.js"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/manifest.webmanifest"
+  to = "https://saudalsulaimani-beep.github.io/mahfazti/manifest.webmanifest"
+  status = 200
+  force = true
