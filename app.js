@@ -1074,10 +1074,12 @@ function render() {
   if (simple && !SIMPLE_VIEWS.includes(view)) view = 'today';
   if (!simple && SIMPLE_VIEWS.includes(view)) view = 'steps';
   document.body.classList.toggle('simple', simple);
+  const ae = document.activeElement, fid = v.contains(ae) && ae.id && lastView === view ? ae.id : null, sel = fid ? [ae.selectionStart, ae.selectionEnd] : null;
+  const keepFocus = () => { const el = fid && document.getElementById(fid); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(...sel); } catch {} } };
   const keepOpen = openState(v, lastView === view); lastView = view;
-  v.innerHTML = ({ today: vToday, money: vMoney, smarket: vSMarket, help: vHelp, steps: vSteps, home: vHome, holdings: vHoldings, market: vMarket, watch: vWatch, learn: vLearn }[view] || vToday)();
+  v.innerHTML = ({ today: vToday, buy: vBuy, money: vMoney, smarket: vSMarket, help: vHelp, steps: vSteps, home: vHome, holdings: vHoldings, market: vMarket, watch: vWatch, learn: vLearn }[view] || vToday)();
   document.querySelectorAll('#tabbar button').forEach((b) => { if (b.dataset.v === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  keepOpen();
+  keepOpen(); keepFocus();
   refreshSheet();
   glossify(v);
 }
@@ -1195,9 +1197,11 @@ function dailyPlan(c) {
 /* ═════════ الوضع البسيط (الأساسي) ═════════
    ٣ تبويبات: اليوم، فلوسي، مساعدة — بدون مصطلحات. التفاصيل كلها في «الوضع المتقدم». */
 let simple = (() => { try { return localStorage.getItem('mahfazti.mode') !== 'advanced'; } catch { return true; } })();
-const SIMPLE_VIEWS = ['today', 'money', 'smarket', 'help'];
+const SIMPLE_VIEWS = ['today', 'buy', 'money', 'smarket', 'help'];
 let smSort = 'best', smLimit = 15;
 const ICONS = {
+  buy: '<path d="M4 5h16l-6 7.5V19l-4 2v-8.5z"/>',
+  ai: '<path d="M21 11.5a8 8 0 0 1-11.6 7.1L4 20l1.4-4.6A8 8 0 1 1 21 11.5z"/><path d="M9 11.5h.01M13 11.5h.01M17 11.5h.01"/>',
   today: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
   money: '<path d="M3 7a2 2 0 0 1 2-2h13v2"/><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 13.5h2"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><path d="M12 17.5h.01"/>',
@@ -1210,16 +1214,187 @@ const ICONS = {
   learn: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7"/>',
 };
 function renderTabs() {
-  const T = simple ? [['today', 'اليوم'], ['money', 'فلوسي'], ['smarket', 'السوق'], ['help', 'مساعدة']]
+  const T = simple ? [['today', 'اليوم'], ['buy', 'وش أشتري'], ['ai', 'اسأل'], ['money', 'فلوسي'], ['smarket', 'السوق']]
     : [['steps', 'خطواتي'], ['home', 'الرئيسية'], ['holdings', 'أسهمي'], ['market', 'السوق'], ['watch', 'المراقبة'], ['learn', 'تعلّم']];
   $('#tabbar').className = 'tabbar' + (simple ? ' simple' : '');
-  $('#tabbar').innerHTML = T.map(([v, l]) => `<button data-v="${v}"${v === view ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24">${ICONS[v]}</svg><span>${l}</span></button>`).join('');
+  $('#tabbar').innerHTML = T.map(([v, l]) => `<button ${v === 'ai' ? 'class="tab-ask" data-act="ai"' : `data-v="${v}"`}${v === view ? ' aria-current="page"' : ''}><svg viewBox="0 0 24 24">${ICONS[v]}</svg><span>${l}</span></button>`).join('');
 }
 function setMode(adv) {
   simple = !adv; try { localStorage.setItem('mahfazti.mode', adv ? 'advanced' : 'simple'); } catch {}
   view = simple ? 'today' : 'steps'; closeSheet(); renderTabs(); render(); window.scrollTo({ top: 0 });
   toast(simple ? 'رجعنا للوضع البسيط' : 'فتحت الوضع المتقدم');
 }
+/* ═════════ وش أشتري: يدوّر في كل الشركات ويقول اشتر وليش، ولا تشتري وليش ═════════ */
+const ABOUT = {
+  1010: 'بنك سعودي كبير', 1020: 'بنك سعودي متوسط الحجم', 1050: 'بنك سعودي قوي مع الشركات', 1060: 'من أكبر بنوك السعودية', 1080: 'بنك سعودي قديم', 1120: 'أكبر بنك إسلامي، وأغلب الناس رواتبهم فيه', 1140: 'بنك إسلامي متوسط الحجم', 1150: 'بنك إسلامي كبير', 1180: 'أكبر بنك في السعودية', 1111: 'الشركة اللي تدير سوق الأسهم نفسه', 4084: 'تطبيق وخدمات تداول واستثمار',
+  2222: 'أكبر شركة نفط في العالم', 2223: 'تنتج زيوت المحركات', 2010: 'من أكبر شركات البلاستيك والكيماويات', 2020: 'تصنع الأسمدة الزراعية', 2290: 'كيماويات وبلاستيك في ينبع', 2310: 'كيماويات وبلاستيك', 2330: 'كيماويات وبلاستيك', 2350: 'كيماويات وبلاستيك', 2380: 'مصفاة نفط وكيماويات في رابغ', 2060: 'كيماويات وصناعة', 4200: 'محطات بنزين ونقل', 2080: 'توصل غاز الطبخ للبيوت', 2381: 'تحفر آبار النفط والغاز', 2382: 'منصات حفر نفط في البحر', 1211: 'تستخرج الذهب والفوسفات والألمنيوم', 1322: 'تستخرج النحاس والزنك', 2200: 'تصنع أنابيب النفط والغاز', 1320: 'تصنع أنابيب حديد', 1301: 'تصنع أسلاك الحديد', 1304: 'حديد للبناء', 2240: 'مكيفات وهياكل حديد',
+  4002: 'مستشفيات', 4004: 'مستشفيات', 4005: 'مستشفيات', 4007: 'مستشفيات', 4009: 'مستشفيات السعودي الألماني', 4013: 'مستشفيات الحبيب', 4163: 'صيدليات الدواء', 4164: 'صيدليات النهدي', 4001: 'سوبرماركت العثيم', 4161: 'سوبرماركت بن داود والدانوب', 4190: 'مكتبات جرير للإلكترونيات والكتب', 4003: 'معارض إكسترا للأجهزة', 4008: 'معارض أدوات منزلية', 4011: 'ذهب ومجوهرات',
+  2280: 'ألبان ومخبوزات ودجاج', 2050: 'زيوت وسكر وأغذية', 2270: 'حليب السعودية والآيسكريم', 6010: 'ألبان وزراعة', 6001: 'حلاوة ولحوم ومعمول', 6002: 'مطاعم هرفي', 6004: 'أكل الطائرات والتموين', 6015: 'مطاعم مثل كنتاكي وبيتزا هت', 6050: 'أسماك وروبيان', 6070: 'زيت زيتون وزراعة',
+  7010: 'أكبر شركة اتصالات في السعودية', 7020: 'ثاني أكبر شركة اتصالات', 7030: 'شركة اتصالات', 7040: 'اتصالات وإنترنت للشركات', 7200: 'أنظمة تقنية للجهات الحكومية', 7202: 'خدمات تقنية تابعة لاس تي سي', 7203: 'تشغّل أنظمة حكومية مثل أبشر',
+  2082: 'محطات كهرباء وتحلية', 2083: 'كهرباء وماء للمدن الصناعية', 5110: 'شركة الكهرباء', 1810: 'سفر وحجوزات', 1820: 'فنادق وترفيه', 1830: 'نوادي وقت اللياقة', 4030: 'سفن تنقل النفط والبضائع', 4031: 'خدمات الطائرات في المطارات', 4040: 'باصات نقل', 4050: 'محطات بنزين', 4263: 'شحن البضائع في المطارات',
+  4300: 'تطوير عقاري', 4250: 'فنادق وأبراج جنب الحرم المكي', 4325: 'مشروع مسار في مكة', 4310: 'مشروع عقاري في المدينة المنورة', 4220: 'مدينة الملك عبدالله الاقتصادية', 4321: 'مولات سينومي', 4080: 'محلات ماركات ملابس', 4020: 'عقارات في الرياض', 4090: 'فنادق وعقارات في مكة والمدينة', 4100: 'عقارات في مكة', 4330: 'صندوق يملك عقارات ويوزع إيجارها',
+  4280: 'استثمارات الأمير الوليد', 4210: 'صحف وإعلام', 4070: 'إعلانات', 4071: 'لوحات إعلانات الشوارع', 1212: 'أدوية وصناعات', 1213: 'سجاد ومنسوجات', 1214: 'أجهزة منزلية ومكيفات', 2100: 'زراعة وأغذية', 2040: 'سيراميك وأدوات صحية', 2150: 'زجاج', 2190: 'موانئ ومياه', 4142: 'كابلات كهرباء', 1831: 'توفير عمالة وموظفين',
+};
+function aboutOf(code) { return ABOUT[code] || (/^30/.test(code) ? 'تصنع الإسمنت' : TICK.find((t) => t.code === code)?.sector || ''); }
+
+let scrMemo = null;
+function scr() { // نتيجة البحث في كل الشركات، نحسبها مرة لكل تحديث أسعار
+  const k = `${M?.updatedAt}|${M?.marketTime}|${liveAt}|${NOTES.updated}|${Object.keys(FUND.f || {}).length}|${S.plan?.basketAt}|${S.plan?.basket}`;
+  if (scrMemo?.k === k) return scrMemo;
+  const L = coreScreen(), by = Object.fromEntries(L.map((x) => [x.code, x]));
+  const basket = S.plan?.approved && S.plan.basket.length ? S.plan.basket : pickBasket(L);
+  return (scrMemo = { k, L, by, basket, ok: L.filter((x) => !x.fails.length) });
+}
+// buy = من الخمسة · spare = نجح بس مو من الخمسة · no = ما نجح · na = بياناته ناقصة
+function pickOf(code) { const R = scr(), x = R.by[code]; return R.basket.includes(code) ? 'buy' : !x ? 'na' : x.fails.length ? 'no' : 'spare'; }
+const PICK = { buy: ['gain', 'نشتريه'], spare: ['info', 'احتياط'], no: ['loss', 'مو الحين'], na: ['flat', 'بياناته ناقصة'] };
+const FAIL_SHORT = { 'توزع أكثر من أرباحها': 'توزع تقريباً كل أرباحها', 'أرباحها أو أخبارها سلبية': 'أرباحها أو أخبارها مو زينة', 'غالية (مكرر فوق ٢٥)': 'سعرها غالي', 'توزيعاتها أقل من ٣٪': 'توزع عليك قليل', 'ما توزع أرباح': 'ما توزع عليك أرباح', 'ما تربح': 'خسرانة', 'متقلبة': 'سعرها متقلب' };
+const failShort = (f) => FAIL_SHORT[f] || f;
+const bdiN = (v, d = 0) => num(fmt(v, d));
+
+function noWhy(code) {
+  const x = scr().by[code], f = FUND.f?.[code], q = Q(code), n = NOTES.notes?.[code]; if (!x) return ['ما عندي أرقام كافية عنها، وما نشتري شي ما نعرفه.'];
+  const T = {
+    'أرباحها أو أخبارها سلبية': n?.bear?.[0] ? escN(n.bear[0]) : 'أرباحها أو أخبارها الأخيرة مو زينة',
+    'أرباحها نازلة بقوة': `أرباحها نقصت ${num(Math.abs((f?.eg || 0) * 100).toFixed(0) + '%')} عن نفس الفترة السنة اللي فاتت`,
+    'ما تربح': 'الشركة خسرانة حالياً، يعني ما فيه أرباح تنتظرها',
+    'غالية (مكرر فوق ٢٥)': `غالية: تدفع ${bdiN(f?.pe)} ريال مقابل كل ريال تربحه بالسنة`,
+    'توزيعاتها أقل من ٣٪': `كل ألف ريال فيها تعطيك ${bdiN((q?.div || 0) / q.p * 1000)} ريال بس بالسنة`,
+    'ما توزع أرباح': 'ما توزع عليك أرباح، فما تكسب إلا لو طلع سعرها',
+    'توزع أكثر من أرباحها': 'توزع تقريباً كل أرباحها أو أكثر، فممكن تقلل التوزيع',
+    'ربحيتها ضعيفة': 'أرباحها قليلة مقارنة بحجم فلوسها',
+    'ديونها عالية': 'عليها ديون كثيرة، وهذا يضغط أرباحها',
+    'شركة صغيرة': 'شركة صغيرة، وأي خبر يهز سهمها',
+    'متقلبة': 'سعرها يطلع وينزل بقوة، ومحفظتك صغيرة ما تتحمل',
+  };
+  // خسرانة حسب آخر النتائج؟ مكرر الربح القديم ما له معنى
+  const losing = /خسار|خسائر/.test(n?.bear?.[0] || '');
+  return x.fails.filter((k) => !(losing && k.startsWith('غالية'))).map((k) => T[k] || esc(k));
+}
+function yesWhy(code) {
+  const x = scr().by[code], f = FUND.f?.[code], out = []; if (!x) return out;
+  out.push(`تعطيك فلوس وأنت جالس: كل ألف ريال فيها توزع عليك حوالي ${bdiN(x.yl * 1000)} ريال بالسنة`);
+  if (f?.eg > 0.05) out.push(`أرباحها زادت ${num((f.eg * 100).toFixed(0) + '%')} عن نفس الفترة السنة اللي فاتت`);
+  if (f?.pe > 0) { const s = sectorPE(code); out.push(`سعرها ${s && f.pe <= s ? 'أرخص من شبيهاتها' : 'معقول'}: تدفع ${bdiN(f.pe)} ريال مقابل كل ريال تربحه بالسنة`); }
+  if (x.vol < 0.2) out.push('سعرها أهدى من أغلب الأسهم، ما يطلع وينزل بقوة');
+  return out.slice(0, 4);
+}
+function buyRisk(code) {
+  const f = FUND.f?.[code], q = Q(code), n = NOTES.notes?.[code], out = [], m = sma(q?.c, 200);
+  if (m && q.p < m) out.push('سعرها نازل من شهور وممكن ينزل زيادة، عشان كذا نشتري بالتدريج');
+  if (f?.eg < -0.05) out.push(`أرباح آخر فترة نقصت ${num(Math.abs(f.eg * 100).toFixed(0) + '%')}`);
+  if (n?.bear?.[0]) out.push(escN(n.bear[0]));
+  return out.slice(0, 2);
+}
+const li = (L, k) => L.map((t) => `<li class="${k}">${t}</li>`).join('');
+function whyBlock(code) {
+  const v = pickOf(code);
+  if (v === 'buy') return `<ul class="wl">${li(yesWhy(code), 'y')}${li(buyRisk(code), 'r')}</ul>`;
+  if (v === 'spare') return `<ul class="wl">${li(yesWhy(code).slice(0, 2), 'y')}</ul><div class="s-sub">نجحت في كل الفحوصات، بس الخمس اللي اخترناها أقوى منها، أو عندنا كفاية من نفس قطاعها.</div>`;
+  return `<ul class="wl">${li(noWhy(code).slice(0, 4), 'n')}</ul>`;
+}
+
+// خطة الشهور الجاية: نفس حساب الخطة، ومعه فلوس الأسهم اللي بنبيعها
+function monthsPlan(c) {
+  const P = S.plan, R = scr(), ses = session(), on = !!P.approved, buf = (P.buffer ?? 0.1) * c.total + specReserve();
+  const left = on && P.month ? P.month.left : P.months || 4; if (!R.basket.length) return { rows: [], sells: 0 };
+  const sells = c.H.filter((h) => !R.basket.includes(h.code) && !h.keep && !h.spec).reduce((a, h) => a + (h.value || 0) * (1 - FEE), 0);
+  const held = Object.fromEntries(R.basket.map((k) => [k, c.H.find((h) => h.code === k)?.value || 0]));
+  let cash = S.cash; const rows = [], m0 = +ses.key.slice(5, 7) - 1;
+  for (let i = 0; i < Math.min(left, 6); i++) {
+    let items;
+    if (i === 0 && on && P.month) items = P.month.picks.map((p) => ({ code: p.code, budget: p.budget, done: p.done }));
+    else {
+      const amt = Math.max(0, cash - buf) / (left - i), n = amt >= 900 ? 2 : amt >= 250 ? 1 : 0;
+      items = [...R.basket].sort((a, b) => held[a] - held[b]).slice(0, n).map((code) => ({ code, budget: amt / n }));
+    }
+    items.forEach((x) => { x.price = rnd(Q(x.code).p * 1.01, true); x.qty = Math.floor(x.budget / x.price); if (!x.done) { cash -= x.budget; held[x.code] += x.budget; } });
+    rows.push({ name: AR_MONTHS[(m0 + i) % 12], now: i === 0, items });
+    if (i === 0) cash += sells;
+  }
+  return { rows, sells };
+}
+
+let growAdd = 0, growY = 5, chkQ = '', openPick = null;
+const GROW = [['لو السوق ضعيف', -0.04, 'loss'], ['لو السوق عادي', 0.06, 'gold'], ['لو السوق زين', 0.11, 'gain']];
+const growTo = (p0, add, r, y) => { const m = Math.pow(1 + r, 1 / 12) - 1; let v = p0; for (let i = 0; i < y * 12; i++) v = v * (1 + m) + add; return v; };
+function growCard(c) {
+  const p0 = c.total, put = p0 + growAdd * 12 * growY, W = 340, H = 150, n = growY * 4;
+  const S3 = GROW.map(([, r]) => Array.from({ length: n + 1 }, (_, i) => growTo(p0, growAdd, r, i / 4)));
+  const hi = S3[2][n], lo = Math.min(p0, S3[0][n]) * 0.9, X = (i) => (i / n) * W, Y = (v) => H - 6 - ((v - lo) / (hi - lo)) * (H - 16);
+  const path = (a) => a.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join('');
+  const back = S3[0].map((v, i) => 'L' + X(n - i).toFixed(1) + ' ' + Y(S3[0][n - i]).toFixed(1)).join('');
+  return `<section class="grow"><h2>كيف تكبر فلوسك؟</h2>
+    <div class="s-sub">جرّب بنفسك: كم تقدر تضيف كل شهر من عندك؟</div>
+    <div class="seg">${[0, 100, 300, 500].map((v) => `<button data-act="grow-add" data-n="${v}" aria-pressed="${growAdd === v}">${v ? num(v) : 'ولا شي'}</button>`).join('')}</div>
+    <div class="s-sub">وكم سنة تصبر؟</div>
+    <div class="seg">${[1, 3, 5, 10].map((v) => `<button data-act="grow-y" data-n="${v}" aria-pressed="${growY === v}">${v === 1 ? 'سنة' : num(v) + (v < 11 ? ' سنين' : ' سنة')}</button>`).join('')}</div>
+    <svg viewBox="0 0 ${W} ${H}" direction="ltr" role="img" aria-label="نمو الفلوس حسب حال السوق"><path d="${path(S3[2])}${back}Z" fill="var(--gold)" opacity=".14"/>
+      ${S3.map((a, k) => `<path d="${path(a)}" fill="none" stroke="var(--${GROW[k][2]})" stroke-width="${k === 1 ? 3 : 2}" stroke-linecap="round"/>`).join('')}</svg>
+    <div class="grow-t">${GROW.map(([l, r, k]) => `<div><span><i style="background:var(--${k})"></i>${l}</span><b>${bdiN(growTo(p0, growAdd, r, growY))} ريال</b></div>`).join('')}
+      <div class="put"><span>فلوسك اللي حطيتها أنت</span><b>${bdiN(put)} ريال</b></div></div>
+    <div class="s-sub">${growAdd ? 'لاحظ: في السوق العادي، أغلب الزيادة من اللي تضيفه كل شهر، مو من السوق. هذا أقوى شي بيدك.' : 'المبلغ صغير، فالسوق لحاله يكبّره ببطء. لو أضفت ولو ١٠٠ ريال كل شهر يفرق كثير.'} الأرقام افتراض (ينزل ${num('4%')} أو يطلع ${num('6%')} أو ${num('11%')} كل سنة) مو وعد، وفيه سنين السوق ينزل فيها بقوة.</div></section>`;
+}
+
+function dotWall(R) {
+  return `<div class="wall" role="img" aria-label="من ${TICK.length} شركة اخترنا ${R.basket.length}">${TICK.map((t) => `<i class="${pickOf(t.code)}"></i>`).join('')}</div>
+    <div class="wall-k"><span><i class="buy"></i>نشتريها ${num(R.basket.length)}</span><span><i class="spare"></i>احتياط ${num(R.ok.filter((x) => !R.basket.includes(x.code)).length)}</span><span><i class="no"></i>مو الحين ${num(TICK.length - R.ok.length)}</span></div>`;
+}
+function sieve(R) {
+  const G = [['خسرانة، أو أرباحها وأخبارها نازلة', ['ما تربح', 'أرباحها أو أخبارها سلبية', 'أرباحها نازلة بقوة']], ['سعرها غالي', ['غالية (مكرر فوق ٢٥)']], ['ما توزع عليك أرباح كفاية', ['ما توزع أرباح', 'توزيعاتها أقل من ٣٪', 'توزع أكثر من أرباحها']], ['ربحها ضعيف أو ديونها كثيرة', ['ربحيتها ضعيفة', 'ديونها عالية']], ['صغيرة أو سعرها متقلب', ['شركة صغيرة', 'متقلبة']]];
+  let L = R.L.slice(); const na = TICK.length - L.length, rows = [];
+  for (const [t, F] of G) { const k = L.length; L = L.filter((x) => !x.fails.some((f) => F.includes(f))); rows.push([t, k - L.length]); }
+  if (na) rows.push(['ما عندي أرقام كافية عنها', na]);
+  return `<details class="s-more" data-key="sieve"><summary>كيف اخترتها؟</summary><div>بدأت بـ ${num(TICK.length)} شركة، وشلت كل شركة:</div>
+    ${rows.map(([t, n]) => `<div class="sv"><span>${t}</span><b>${num('−' + n)}</b></div>`).join('')}
+    <div class="sv end"><span>اللي نجحت في كل الفحوصات</span><b>${num(R.ok.length)}</b></div>
+    <div class="s-sub">وأخذنا أقوى ${num(R.basket.length)} منها، وما نحط أكثر من شركتين من نفس القطاع. أعيد الفحص كل يوم، بس أغيّر الخمس بداية كل شهر عشان ما تضيع فلوسك في عمولات.</div></details>`;
+}
+function pickRow(code, i, MP, c) {
+  const q = Q(code), k = MP.rows.findIndex((r) => r.items.some((x) => x.code === code)), it = MP.rows[k]?.items.find((x) => x.code === code), h = c.H.find((x) => x.code === code);
+  const open = (openPick ?? MP.rows[0]?.items[0]?.code ?? scr().basket[0]) === code;
+  const when = k === 0 && !it.done ? ['gain', 'هالشهر'] : k > 0 ? ['flat', MP.rows[k].name] : h ? ['flat', 'عندك'] : ['flat', 'بعدين'];
+  return `<div class="pk ${open ? 'on' : ''}"><button class="pk-h" data-act="pick-open" data-code="${code}" aria-expanded="${open}"><span class="pk-n"><b>${esc(q.n)}</b><small>${esc(aboutOf(code))}</small></span><span class="vchip ${when[0]}">${when[1]}</span></button>
+    ${open ? `<div class="pk-b">
+      ${it && it.qty ? `<div class="pk-do"><span>${k === 0 ? (S.plan.approved ? 'اشتر هالشهر' : 'أول شراء') : 'شراء ' + MP.rows[k].name + ' (تقريباً)'}</span><b>${num(it.qty)} سهم بحوالي ${bdiN(it.qty * it.price)} ريال</b></div>` : ''}
+      <h4>ليش نشتريها؟</h4><ul class="wl">${li(yesWhy(code), 'y')}</ul>
+      <h4>وش ممكن يخرب؟</h4><ul class="wl">${li(buyRisk(code).length ? buyRisk(code) : ['أي سهم ممكن ينزل، حتى القوي'], 'r')}</ul>
+      <div class="two">${k === 0 && S.plan.approved && !it.done ? `<button class="btn pri" data-act="go-buy" data-code="${code}">ودني لخطوة الشراء</button>` : `<button class="btn" data-act="alert" data-code="${code}">نبّهني على سعرها</button>`}<button class="btn" data-act="shold" data-code="${code}">الرسم والتفاصيل</button></div></div>` : ''}</div>`;
+}
+function avoidList(c) {
+  const R = scr(), out = new Map(), add = (code, tag) => { if (code && ['no', 'na'].includes(pickOf(code)) && !out.has(code)) out.set(code, tag); };
+  c.H.forEach((h) => !h.spec && add(h.code, 'عندك'));
+  [...R.L].filter((x) => x.fails.length).sort((a, b) => (dayChg(Q(b.code))?.pct ?? -99) - (dayChg(Q(a.code))?.pct ?? -99)).slice(0, 2).forEach((x) => { const d = dayChg(Q(x.code))?.pct; if (d > 1) add(x.code, `طالع ${num(d.toFixed(1) + '%')}`); });
+  S.watch.forEach((w) => add(w.code, 'تراقبه'));
+  ['2010', '7203', '1211', '4013', '2280', '5110'].forEach((x) => add(x, 'مشهورة'));
+  return [...out].slice(0, 7);
+}
+function noRow([code, tag]) {
+  return `<button class="no-r" data-act="shold" data-code="${code}"><span class="no-t"><b>${esc(Q(code)?.n || code)}</b><small>${tag}</small></span><ul class="wl">${li(noWhy(code).slice(0, 2), 'n')}</ul></button>`;
+}
+function chkOut() {
+  const x = chkQ.trim(); if (!x) return '';
+  const L = TICK.filter((t) => t.name.includes(x) || t.code.startsWith(x)).slice(0, 4);
+  return L.map((t) => { const v = PICK[pickOf(t.code)]; return `<div class="chk"><div class="chk-h"><b>${esc(t.name)}</b><span class="vchip ${v[0]}">${v[1]}</span></div><div class="s-sub">${esc(aboutOf(t.code))}</div>${whyBlock(t.code)}<button class="linkbtn" data-act="shold" data-code="${t.code}">كل التفاصيل</button></div>`; }).join('')
+    || '<div class="s-sub">ما لقيتها. جرّب جزء من اسمها أو رمزها.</div>';
+}
+function vBuy() {
+  if (!FUND.f || !M) return '<div class="loading"><span class="spin"></span> أدوّر في الشركات…</div>';
+  const c = calc(), R = scr(), on = !!S.plan?.approved; if (on) syncPlan(); const MP = monthsPlan(c);
+  const yl = R.basket.reduce((a, k) => a + (R.by[k]?.yl || 0), 0) / (R.basket.length || 1);
+  return `<section class="find"><h2>دوّرت لك في ${num(TICK.length)} شركة، واخترت ${num(R.basket.length)}</h2>${dotWall(R)}</section>
+    <section class="blk"><h2>اشتر هذي</h2><div class="s-sub">شركات تربح وتوزع عليك أرباح. مع بعض توزع حوالي ${num((yl * 100).toFixed(1) + '%')} بالسنة.</div>
+      <div class="panel">${R.basket.map((k, i) => pickRow(k, i, MP, c)).join('')}</div>${sieve(R)}</section>
+    <section class="blk"><h2>متى تشتري وبكم؟</h2>
+      <ol class="tl">${MP.rows.map((r) => `<li class="${r.now ? 'now' : ''}"><b>${r.name}</b><div>${r.items.length ? r.items.map((x) => `${esc(Q(x.code).n)} ${x.done ? '<span class="up-t">اشتريتها ✓</span>' : `بحوالي ${bdiN(x.budget)} ريال`}`).join('<br>') : 'نوفر، المبلغ ما يكفي'}</div></li>`).join('')}</ol>
+      <div class="s-sub">نشتري شهر شهر عشان لو نزل السوق نشتري أرخص. ونخلي ${bdiN((S.plan.buffer ?? 0.1) * c.total)} ريال كاش احتياط.${MP.sells > 50 ? ` وحسبت معها حوالي ${bdiN(MP.sells)} ريال من بيع أسهمك الضعيفة.` : ''} الشهور الجاية تقريبية وتتحدث مع الأسعار.</div>
+      ${on ? '' : '<button class="btn pri block big" data-act="approve-plan">تمام، ابدأ الخطة</button>'}</section>
+    <section class="blk"><h2>لا تشتري هذي الحين</h2><div class="s-sub">مو معناها شركات سيئة، بس مو مناسبة لفلوسك الحين.</div>
+      <div class="panel">${avoidList(c).map(noRow).join('')}</div></section>
+    <section class="blk"><h2>في بالك شركة ثانية؟</h2><input id="chkQ" class="big-in" type="search" placeholder="اكتب اسمها وأقول لك تشتريها أو لا" value="${esc(chkQ)}" autocomplete="off"><div id="chkOut">${chkOut()}</div></section>
+    ${growCard(c)}${foot()}`;
+}
+
 const KIND = { 'بنوك ومالية': 'بنك', 'اتصالات وتقنية': 'شركة اتصالات', 'طاقة ومواد': 'شركة طاقة', 'إسمنت': 'شركة إسمنت' };
 function plainKind(code) { const k = KIND[TICK.find((t) => t.code === code)?.sector] || 'شركة'; return k === 'بنك' ? 'بنك كبير ومستقر' : k + ' كبيرة ومستقرة'; }
 function dayWord(p, live) { if (p == null || Math.abs(p) < 0.05) return 'ما تحرك'; return `${p > 0 ? 'طلع' : 'نزل'} ${live ? 'اليوم' : 'آخر جلسة'} ${num(Math.abs(p).toFixed(1) + '%')}`; }
@@ -1251,6 +1426,7 @@ function simpleStep(s, i, open = true) {
   else if (s.resting) btns = `<button class="btn pri big" data-act="step-placed" data-id="${s.id}">✓ حطيت الطلب</button><button class="btn" data-act="s-done" data-id="${s.id}">انباعت على طول</button>`;
   else if (s.kind === 'order') btns = `<button class="btn pri big" data-act="s-done" data-id="${s.id}">✓ سويتها</button><button class="btn" data-act="step-skip" data-id="${s.id}">ما قدرت اليوم</button>`;
   const n = s.kind === 'wait' ? '⏳' : num(i + 1);
+  if (!open && s.kind === 'wait') return `<div class="s-step s-fold"><span class="s-step-n">⏳</span><span class="s-fold-t"><b>${P.title}</b><small>${P.why}</small></span></div>`;
   if (!open) return `<button class="s-step s-fold ${s.tone}" data-act="step-open" data-id="${s.id}" aria-expanded="false">
     <span class="s-step-n">${n}</span><span class="s-fold-t"><b>${P.title}</b>${s.kind === 'order' ? `<small>${num(s.qty)} سهم بسعر ${num(fmt(s.price))}</small>` : ''}</span><span class="s-fold-a">افتح</span></button>`;
   return `<article class="s-step ${s.tone}" data-key="${s.id}">
@@ -1273,13 +1449,12 @@ function plainWhy(b) {
   const g = pick(1, PLAIN_CL, 2), r = pick(-1, PLAIN_NO, 2);
   return `${g.length ? `<div class="pw"><i class="up-t">✓</i> ${g.join('، ')}</div>` : ''}${r.length ? `<div class="pw"><i class="down-t">✗</i> ${r.join('، ')}</div>` : ''}`;
 }
-function plainVerdict(b) {
-  if (!b || b.own) return null; const l = b.label || '';
-  if (l.startsWith('كويس للشراء الحين')) return ['gain', 'كويس'];
-  if (l.startsWith('كويس للشراء عند')) return ['gain', 'كويس لو نزل لـ ' + fmt(b.L.entry)];
-  if (l === 'مو كويس حالياً') return ['loss', 'ابتعد حالياً'];
-  return ['warn', 'راقب'];
+function rowWhy(code, b) {
+  const x = scr().by[code], v = pickOf(code); if (v === 'na') return 'أرقامها ناقصة';
+  if (v === 'no') return `<div class="pw"><i class="down-t">✗</i> ${x.fails.slice(0, 2).map(failShort).join('، ')}</div>`;
+  return plainWhy(b);
 }
+function plainVerdict(b) { return !b || b.own ? null : PICK[pickOf(b.a.code)]; }
 function planRole(code) {
   const P = S.plan, h = S.holdings.find((x) => x.code === code); if (!P?.approved) return null;
   if (h?.spec) return ['warn', 'مضاربة'];
@@ -1291,6 +1466,12 @@ function planRole(code) {
 function breadth() {
   const all = TICK.map((t) => Q(t.code)).filter(Boolean);
   return { ups: all.filter((q) => (dayChg(q)?.pct ?? 0) > 0).length, downs: all.filter((q) => (dayChg(q)?.pct ?? 0) < 0).length };
+}
+function marketMini(ses) {
+  const { ups, downs } = breadth(), t = Q('TASI'), d = dayChg(t)?.pct ?? 0;
+  const w = Math.abs(d) < 0.15 ? 'شبه ثابت' : `${d > 0 ? 'طالع' : 'نازل'} ${Math.abs(d) < 0.8 ? 'شوي' : 'بقوة'}`;
+  return `<details class="panel mini" data-key="mkt"><summary><span><b>السوق ${ses.live ? 'اليوم' : 'آخر جلسة'} ${w}</b><small>${num(ups)} سهم طلع و${num(downs)} نزل. ${d < -0.15 ? 'عادي، ما نغيّر الخطة' : 'خطتك ماشية زي ما هي'}</small></span>${pct(d, 2)}</summary>
+    ${NOTES.market ? `<div>${escN(NOTES.market)}</div><div class="an-date">أخبار ${num(NOTES.updated || '')}</div>` : ''}<button class="linkbtn" data-v="smarket">شوف السوق كامل</button></details>`;
 }
 function marketCard(full) {
   const { ups, downs } = breadth(); const t = Q('TASI'), td = dayChg(t), ses = session();
@@ -1308,7 +1489,7 @@ function plainAnalysis(code, compact) {
   const b = buyView(code), pv = plainVerdict(b), CL = a.CL;
   const li = (L) => L.map((x) => `<li>${escN(x)}</li>`).join('') || '<li>ما فيه سبب واضح حالياً</li>';
   return `<div class="pa">
-    ${!compact && pv ? `<div class="pa-v"><span class="vchip ${pv[0]}">${pv[1]}</span>${plainWhy(b)}<details class="s-nums"><summary>بالأرقام</summary><div class="s-sub">${b.why}</div></details></div>` : ''}
+    ${!compact && pv ? `<div class="pa-v"><span class="vchip ${pv[0]}">${pv[1]}</span>${whyBlock(code)}<details class="s-nums"><summary>بالأرقام</summary><div class="s-sub">${b.why}</div></details></div>` : ''}
     <div class="bb"><div class="bb-col up"><b>↑ ليش ممكن يطلع</b><ul>${li(a.bull.slice(0, compact ? 2 : 4))}</ul></div>
       <div class="bb-col down"><b>↓ ليش ممكن ينزل</b><ul>${li(a.bear.slice(0, compact ? 2 : 4))}</ul></div></div>
     ${CL ? (compact ? `<div class="s-sub">فحص الشركة: نجحت في ${num(CL.pass)} من ${num(CL.known)} فحوصات</div>`
@@ -1345,7 +1526,7 @@ function vSMarket() {
   if (mktSector) L = L.filter((t) => t.sector === mktSector);
   if (mktQuery) { const x = mktQuery.trim(); L = L.filter((t) => t.name.includes(x) || t.code.startsWith(x)); }
   const BV = {}; L.forEach((t) => (BV[t.code] = buyView(t.code)));
-  const rank = (t) => { const b = BV[t.code]; if (!b) return 99; return ({ gain: 0, warn: 1, loss: 2 }[b.tone] ?? 1) * 10 - (b.a.score || 0); };
+  const rank = (t) => ({ buy: 0, spare: 100, no: 200, na: 300 }[pickOf(t.code)] - (scr().by[t.code]?.sc || 0));
   const key = { best: rank, up: (t) => -(dayChg(t.q)?.pct ?? -999), down: (t) => (dayChg(t.q)?.pct ?? 999), yld: (t) => -((t.q.div || 0) / t.q.p) }[smSort];
   L.sort((a, b) => key(a) - key(b));
   const secStats = sectors.map((sec) => { const qs = TICK.filter((t) => t.sector === sec).map((t) => Q(t.code)).filter(Boolean);
@@ -1353,7 +1534,7 @@ function vSMarket() {
   const heat = (ch) => { const k = Math.round((Math.min(Math.abs(ch) / 3, 1) * 0.85 + 0.15) * 60); return `background:color-mix(in srgb,var(--${ch >= 0 ? 'gain' : 'loss'}) ${k}%,var(--surface))`; };
   const line = (t) => { const b = BV[t.code] || buyView(t.code), pv = plainVerdict(b), r = planRole(t.code);
     const chip = r ? `<span class="vchip ${r[0]}">${r[1]}</span>` : pv ? `<span class="vchip ${pv[0]}">${pv[1]}</span>` : '';
-    return `<div class="buyline">${chip}</div>${b ? `<div class="whyline">${plainWhy(b)}</div>` : ''}`; };
+    return `<div class="buyline">${chip}</div>${b ? `<div class="whyline">${rowWhy(t.code, b)}</div>` : ''}`; };
   const W = S.watch.map((w) => ({ code: w.code, name: Q(w.code)?.n || w.name || w.code, q: Q(w.code) })).filter((w) => w.q);
   return `${marketCard(true)}
     ${S.plan?.approved ? '<div class="s-sub" style="padding:0 4px">خطتك تشتري من سلّتك بس. هذي الصفحة عشان تعرف وش يصير في السوق.</div>' : ''}
@@ -1366,7 +1547,7 @@ function vSMarket() {
       <div class="list">${L.slice(0, smLimit).map((t) => row(t.code, t.name, t.q, null, line(t)).replace('data-act="detail"', 'data-act="shold"')).join('') || '<div class="calm">ما فيه نتائج</div>'}</div>
       ${L.length > smLimit ? `<button class="btn block" data-act="smmore">اعرض أكثر (باقي ${num(L.length - smLimit)})</button>` : ''}
     </section>
-    <div class="note">«كويس» و«راقب» و«ابتعد» قراءة آلية من الأرقام والأخبار، مو وعد بربح.</div>${foot()}`;
+    <div class="note">«نشتريه» من شركاتنا الخمس. «احتياط» نجح بس مو من الخمس. «مو الحين» ما نجح في الفحص. قراءة آلية من الأرقام والأخبار، مو وعد بربح.</div>${foot()}`;
 }
 function simpleIntro(c) {
   const B = pickBasket(coreScreen()); const deploy = Math.max(0, S.cash - 0.1 * c.total);
@@ -1389,22 +1570,24 @@ function vToday() {
   if (!S.holdings.length && !S.cash) return `<section class="s-head"><h2>أهلاً 👋</h2><div class="s-sub">أول شي نحمّل محفظتك. أسهل طريقة: صوّرها.</div></section>${scanCard()}<div class="s-sub or">أو</div>${vaultCard()}<button class="btn block" data-act="ai">🤖 عندي سؤال قبل</button>`;
   const hr = new Date(Date.now() + 3 * 3600e3).getUTCHours();
   const top = moneyCard(c, `${hr < 12 ? 'صباح الخير' : 'مساء الخير'} · فلوسك كلها`);
-  if (!P.approved) return moveCard() + top + firedCard() + alertsEntry() + marketCard(false) + simpleIntro(c);
+  if (!P.approved) return moveCard() + top + firedCard() + simpleIntro(c) + marketMini(session()) + alertsEntry();
   syncPlan();
   const steps = planSteps(c), act = steps.filter((x) => x.kind !== 'wait');
   const cur = act.some((x) => x.id === openStep) ? openStep : act[0]?.id;
   const stale = M?.marketTime && Date.now() / 1000 - M.marketTime > 4 * 86400;
-  const mo = P.month; const nextM = AR_MONTHS[+ses.key.slice(5, 7) % 12];
+  const curS = act.find((x) => x.id === cur), rest = steps.filter((x) => x !== curS);
+  const wait = act.length ? '' : `<div class="s-calm"><b>ارتاح، ما عليك شي اليوم</b><div>${rest.length ? 'طلباتك محطوطة وننتظرها تتنفذ.' : 'إذا صار شي بقول لك الساعة ١٠ الصبح.'}</div></div>`;
   return `${moveCard()}${top}
     ${stale ? '<div class="s-warn">⚠️ الأسعار عندي قديمة. لا تنفّذ شي لين تتحدث (اضغط ↻ فوق).</div>' : ''}
-    ${firedCard()}${alertsEntry()}
-    ${marketCard(false)}
-    <section class="s-head"><h2>${act.length ? 'وش تسوي اليوم؟' : 'اليوم ما عليك شي ✓'}</h2>
-      <div class="s-sub">${ses.live ? 'جلسة اليوم' : 'الجلسة الجاية'}: ${ses.label}${act.length ? ` · ${num(act.length)} ${act.length === 1 ? 'خطوة' : 'خطوات'} بالترتيب` : ''}</div></section>
-    ${act.length > 1 ? '<div class="s-sub s-how">سوّ الخطوة المفتوحة، ولما تخلص اضغط زرها وتنفتح لك اللي بعدها.</div>' : ''}
-    ${steps.length ? steps.map((x, i) => simpleStep(x, i, act.length < 2 || x.kind === 'wait' || x.id === cur)).join('') : '<div class="s-calm"><div class="s-big">☕</div><b>ارتاح</b><div>ما فيه شي تسويه. وإذا صار شي بقول لك الساعة ١٠ الصبح.</div></div>'}
+    ${firedCard()}
+    <section class="blk"><div class="do-h"><h2>${act.length ? 'وش تسوي الحين؟' : 'خلصت خطواتك ✓'}</h2>${act.length > 1 ? `<span>باقي ${num(act.length)} خطوات</span>` : ''}</div>
+      <div class="s-sub">${ses.live ? 'السوق مفتوح الحين' : `تسويها ${ses.label} بعد الساعة ١٠:١٥ الصبح`}</div>
+      ${curS ? simpleStep(curS, act.indexOf(curS)) : wait}
+      ${rest.length ? `<div class="panel later">${act.length > 1 ? '<div class="later-h">وبعدها</div>' : ''}${rest.map((x) => simpleStep(x, act.indexOf(x), false)).join('')}</div>` : ''}</section>
+    <button class="panel ask-why" data-v="buy"><span><b>ليش هذي الشركات بالذات؟</b><small>دوّرت لك في ${num(TICK.length)} شركة. شوف وش نشتري ووش لا، وليش</small></span></button>
+    ${marketMini(ses)}
     ${specCard(c)}
-    <div class="s-next">📅 ${mo?.picks?.length && !mo.picks.every((x) => x.done) ? `شراء ${ses.monthName}: ${mo.picks.map((x) => esc(Q(x.code)?.n || x.code)).join(' و')}` : `الشراء الجاي: أول جلسة في ${nextM}`}<br>☀️ ملخص كل يوم تداول الساعة ١٠ الصبح<br>🔔 تنبيهات أسعارك ${apiBase() && pushOn() ? 'توصلك خلال دقايق من وصول السعر' : 'تحتاج تفعيل (فوق)'}<br>🔄 الأسعار تتحدث كل دقيقة تقريباً وقت السوق</div>
+    ${alertsEntry()}
     ${foot()}`;
 }
 function vMoney() {
@@ -1418,7 +1601,7 @@ function vMoney() {
       <div class="s-card s-cash"><div><b>💵 كاش جاهز</b><div class="s-sub">فلوس في حسابك ما استخدمناها للحين</div></div><div class="s-amt">${fmt(S.cash, 0)}</div></div>
       ${c.H.sort((a, b) => b.value - a.value).map((h) => { const r = role(h); const E = P.exits?.[h.code];
         const tr = h.spec ? (P.spec?.trades || []).find((x) => x.code === h.code && x.status === 'open') : null;
-        const plan = !P.approved ? '' : tr ? `مضاربة: الهدف ${num(fmt(tr.target))} · نبيع لو نزل تحت ${num(fmt(tr.stop))}.` : P.basket.includes(h.code) ? 'ما نبيعه عشان نزل. نجمع فيه كل شهر على المدى الطويل.'
+        const plan = !P.approved ? '' : h.stop != null && h.p <= h.stop && !h.spec ? `نزل تحت حد الأمان ${num(fmt(h.stop))}، فنبيعه الجلسة الجاية. الخطوة جاهزة في «اليوم».` : tr ? `مضاربة: الهدف ${num(fmt(tr.target))} · نبيع لو نزل تحت ${num(fmt(tr.stop))}.` : P.basket.includes(h.code) ? 'ما نبيعه عشان نزل. نجمع فيه كل شهر على المدى الطويل.'
           : h.keep ? 'تركته برا الخطة، فما بطلب منك تبيعه.' : E ? `نبيعه بهدوء: معروض بـ ${num(fmt(E.sellAt))}، ونطلع فوراً لو نزل تحت ${num(fmt(E.floor))}.` : h.stop != null ? `حد الأمان: لو نزل تحت ${num(fmt(h.stop))} نبيعه.` : '';
         return `<button class="s-card s-hold" data-act="shold" data-code="${h.code}">
         <div class="s-hold-top"><b>${esc(nameOf(h))}</b>${r ? `<span class="vchip ${r[0]}">${r[1]}</span>` : ''}</div>
@@ -1443,7 +1626,7 @@ function shHold(st) {
   if (!q) return `<div class="sh-h"><h2>${esc(code)}</h2><button class="btn ghost" data-act="close">إغلاق</button></div><div class="s-sub">ما عندي أسعار لهذا السهم.</div>`;
   const inB = P.basket?.includes(code), r = planRole(code), d = dayChg(q), watched = S.watch.some((w) => w.code === code);
   const say = !P.approved ? 'لما تبدأ الخطة بقول لك وش نسوي فيه.' : inB ? 'هذا من سلّتك. نجمع فيه على المدى الطويل، وما نبيعه عشان نزل.'
-    : h?.keep ? 'طلّعته من الخطة، فما راح أطلب منك تبيعه.' : h ? `أرقام هالشركة ضعيفة (${esc(failsOf(code)[0] || '')})، فالخطة تبيعه بهدوء.${E ? ` معروض بـ ${num(fmt(E.sellAt))}، ونطلع فوراً لو نزل تحت ${num(fmt(E.floor))}.` : ''}` : 'مو من سلّتك، فالخطة ما تشتريه.';
+    : h?.stop != null && h.p <= h.stop ? `نزل تحت حد الأمان ${num(fmt(h.stop))}، فنبيعه الجلسة الجاية. الخطوة جاهزة في «اليوم».` : h?.keep ? 'طلّعته من الخطة، فما راح أطلب منك تبيعه.' : h ? `أرقام هالشركة ضعيفة (${esc(failsOf(code)[0] || '')})، فالخطة تبيعه بهدوء.${E ? ` معروض بـ ${num(fmt(E.sellAt))}، ونطلع فوراً لو نزل تحت ${num(fmt(E.floor))}.` : ''}` : 'مو من سلّتك، فالخطة ما تشتريه.';
   const bars = st.bars || 130; const yl = q.div && q.p ? q.div / q.p * 100 : null;
   return `<div class="sh-h"><div><h2>${esc(q.n || code)}</h2><div class="code">${code} · ${esc(TICK.find((t) => t.code === code)?.sector || '')}</div></div>
       <div style="text-align:left"><div class="p">${fmt(q.p)}</div><span class="chg ${dir(d?.pct)}">${pct(d?.pct, 2)}</span></div></div>
@@ -1632,11 +1815,11 @@ function specCandidates(c) {
 }
 function specCard(c) {
   const P = S.plan; if (!P?.approved) return '';
-  if (!P.spec) return `<section class="s-card s-spec"><b>🎲 المضاربة</b>
+  if (!P.spec) return `<details class="panel mini" data-key="spec"><summary><span><b>المضاربة</b><small>مبلغ صغير لصفقات سريعة. مخاطرتها أعلى، وما هي مفعّلة</small></span></summary>
     <div class="s-sub">اخترت تضارب بـ ١٠٪ من فلوسك (حوالي ${num(fmt(c.total * 0.1, 0))} ريال)، والباقي يكمل على خطة السلة.</div>
     <ul class="s-rules"><li>نشتري سهم اتجاهه العام صاعد، لما ينزل شوي.</li><li>أقصى خسارة في الصفقة حوالي ${num(fmt(c.total * 0.015, 0))} ريال، والهدف ضعفها.</li><li>صفقتين مفتوحة بالكثير.</li><li>لو خسر مبلغ المضاربة ٢٥٪، نوقف.</li></ul>
     <div class="s-warn">في اختبار سنة كاملة، ٣٠٪ بس من الصفقات ربحت، والنتيجة قريبة من التعادل. يعني بتشوف خسائر صغيرة كثير.</div>
-    <button class="btn pri block" data-act="spec-on" data-pct="0.1">فعّل المضاربة بـ ١٠٪</button></section>`;
+    <button class="btn pri block" data-act="spec-on" data-pct="0.1">فعّل المضاربة بـ ١٠٪</button></details>`;
   const st = specState(c), sp = P.spec;
   const status = st.halted ? '<div class="s-warn">خسر مبلغ المضاربة ٢٥٪، فوقفنا الدخول في صفقات جديدة. القاعدة هذي تحميك.</div>'
     : !sp.on ? '<div class="s-sub">المضاربة موقفة. الصفقات المفتوحة بتكمل لين تقفل.</div>'
@@ -2263,6 +2446,10 @@ document.addEventListener('click', async (e) => {
     case 'sdone-same': applyFill(st.step, st.step.qty, likelyPx(st.step)); closeSheet(); render(); toast('تمام! حدّثت فلوسك ✓'); break;
     case 'sdone-edit': st.edit = true; renderSheet(); break;
     case 'copy-val': { const val = t.dataset.val; try { await navigator.clipboard.writeText(val); toast('انسخ: ' + val); } catch { toast(val); } break; }
+    case 'pick-open': openPick = (t.getAttribute('aria-expanded') === 'true') ? '' : t.dataset.code; render(); break;
+    case 'grow-add': growAdd = +t.dataset.n; render(); break;
+    case 'grow-y': growY = +t.dataset.n; render(); break;
+    case 'go-buy': { const x = planSteps(calc()).find((y) => y.side === 'buy' && y.code === t.dataset.code && !y.spec); if (x) openStep = x.id; go('today'); if (!x) toast('خطوة الشراء خلصت أو أجّلتها اليوم'); else setTimeout(() => document.querySelector(`[data-key="${x.id}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60); break; }
     case 'step-open': openStep = t.dataset.id; render(); document.querySelector(`[data-key="${openStep}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }); break;
     case 'step-ok': S.plan.steps[t.dataset.id] = { s: 'done', d: session().date }; save(); render(); break;
     case 'step-skip': S.plan.steps[t.dataset.id + '#skip'] = { s: 'skip', d: session().date }; save(); render(); toast('تمام، بنرجع لها الجلسة الجاية'); break;
@@ -2323,6 +2510,7 @@ document.addEventListener('input', (e) => {
     const L = box.dataset.stop ? { stop: +box.dataset.stop, target: +box.dataset.target } : null;
     $('#calcOut').innerHTML = calcOut(n, +box.dataset.price, L, +box.dataset.div); return;
   }
+  if (e.target.id === 'chkQ') { chkQ = e.target.value; $('#chkOut').innerHTML = chkOut(); return; }
   if (e.target.id === 'mktSearch') {
     mktQuery = e.target.value; smLimit = 15; const pos = e.target.selectionStart; render();
     const el = $('#mktSearch'); if (el) { el.focus(); el.setSelectionRange(pos, pos); }
@@ -2432,7 +2620,7 @@ function openFromHash() {
 
 /* ───────── التشغيل ───────── */
 async function boot() {
-  const h = location.hash.slice(1); if (['today', 'money', 'smarket', 'help', 'steps', 'home', 'holdings', 'market', 'watch', 'learn'].includes(h)) view = h;
+  const h = location.hash.slice(1); if (['today', 'buy', 'money', 'smarket', 'help', 'steps', 'home', 'holdings', 'market', 'watch', 'learn'].includes(h)) view = h;
   if (simple && !SIMPLE_VIEWS.includes(view)) view = 'today';
   if (!simple && SIMPLE_VIEWS.includes(view)) view = 'steps';
   renderTabs();
@@ -2513,6 +2701,7 @@ function aiContext() {
   }
   if (!c.H.length) L.push('- ما عنده أسهم مسجلة في التطبيق.');
   L.push(`\n# الخطة: ${P.approved ? `مفعّلة من ${P.approved}. السلة (يشتري منها كل شهر بالتدريج على ${P.months} أشهر ويخلي ${Math.round(P.buffer * 100)}٪ كاش): ${P.basket.map((x) => (Q(x)?.n || x) + ' ' + x).join('، ')}.` : 'ما وافق على الخطة للحين (يشوف شرحها في «اليوم» ويضغط «تمام، ابدأ»).'}${specOn() ? ` المضاربة مفعّلة بـ ${fmt(S.plan.spec.budget, 0)} ريال.` : ''}`);
+  try { const MP = monthsPlan(c); L.push(`# صفحة «وش أشتري»: دوّر التطبيق في ${TICK.length} شركة. نجح ${scr().ok.length}، واختار: ${scr().basket.map((x) => Q(x)?.n || x).join('، ')}. جدول الشراء التقريبي: ${MP.rows.map((r) => r.name + ': ' + (r.items.map((x) => `${Q(x.code).n} بحوالي ${fmt(x.budget, 0)} ريال${x.done ? ' (اشتراها)' : ''}`).join(' و') || 'توفير')).join('، ')}. «مو الحين» = ما نجح في الفحص والسبب بين قوسين تحت.`); } catch {}
   if (P.approved) {
     let steps = []; try { steps = planSteps(c); } catch {}
     L.push(`# خطوات ${ses.live ? 'اليوم' : 'الجلسة الجاية'} في التطبيق (${steps.length}):`);
@@ -2538,7 +2727,7 @@ function aiContext() {
     L.push(parts.join('\n'));
   }
   L.push('\n# أسعار كل الشركات اللي يتابعها التطبيق (الرمز، الاسم، السعر، تغيّر آخر جلسة، تقييم التطبيق):');
-  L.push(TICK.map((t) => { const q = Q(t.code); if (!q) return ''; const d = dayChg(q), v = plainVerdict(buyView(t.code)); return `${t.code} ${t.name} ${fmt(q.p)} ${d ? sgnRaw(d.pct, 1) + '%' : ''} ${v ? v[1] : ''}`; }).filter(Boolean).join('\n'));
+  L.push(TICK.map((t) => { const q = Q(t.code); if (!q) return ''; const d = dayChg(q), v = plainVerdict(buyView(t.code)); return `${t.code} ${t.name} ${fmt(q.p)} ${d ? sgnRaw(d.pct, 1) + '%' : ''} ${v ? v[1] : ''}${pickOf(t.code) === 'no' ? ' (' + scr().by[t.code].fails.join('، ') + ')' : ''}`; }).filter(Boolean).join('\n'));
   return L.join('\n');
 }
 function strip(h) { const d = document.createElement('div'); d.innerHTML = String(h ?? ''); return d.textContent.replace(/\s+/g, ' ').trim(); }
@@ -2640,7 +2829,7 @@ function remWhen(iso) {
   return `${day} الساعة ${ad(h)}${mi ? ':' + ad(String(mi).padStart(2, '0')) : ''} ${h === 12 && !pm ? 'بالليل' : pm ? (d.getUTCHours() < 15 ? 'الظهر' : d.getUTCHours() < 18 ? 'العصر' : 'المساء') : 'الصبح'}`;
 }
 const cname = (c) => Q(c)?.n || TICK.find((t) => t.code === c)?.name || c;
-const SCREENS = { today: 'صفحة اليوم', money: 'فلوسي', market: 'السوق', help: 'المساعدة', alerts: 'التنبيهات', settings: 'الإعدادات', stock: 'صفحة السهم', scan: 'تحديث المحفظة من صورة' };
+const SCREENS = { today: 'صفحة اليوم', buy: 'وش أشتري', money: 'فلوسي', market: 'السوق', help: 'المساعدة', alerts: 'التنبيهات', settings: 'الإعدادات', stock: 'صفحة السهم', scan: 'تحديث المحفظة من صورة' };
 function applyAction(a) {
   const x = a.input || {};
   const needPush = () => !(apiBase() && pushOn());
@@ -2725,7 +2914,7 @@ function goAction(g) {
   if (g.screen === 'alerts') return openSheet({ type: 'alerts' });
   if (g.screen === 'settings') return openSheet({ type: 'settings' });
   if (g.screen === 'scan') return openSheet({ type: 'scan' });
-  const map = simple ? { today: 'today', money: 'money', market: 'smarket', help: 'help' } : { today: 'steps', money: 'holdings', market: 'market', help: 'learn' };
+  const map = simple ? { today: 'today', buy: 'buy', money: 'money', market: 'smarket', help: 'help' } : { today: 'steps', buy: 'steps', money: 'holdings', market: 'market', help: 'learn' };
   go(map[g.screen] || (simple ? 'today' : 'steps'));
 }
 

@@ -21,6 +21,7 @@ const SYS_CHAT = `أنت «مساعد محفظتي»، مساعد ذكي داخ�
 - «بكرة» و«الصبح» وغيرها احسبها من الوقت الحالي المكتوب في البيانات (بتوقيت الرياض). لو قال «ذكّرني وقت السوق» فالسوق يفتح ١٠:٠٠ ويقفل ٣:٠٠ العصر، الأحد للخميس.
 - لا تسجّل صفقة إلا إذا قال إنه نفّذها فعلاً. لو بياناته كلها غلط، الأسهل يحدّثها من صورة (open_screen: scan).
 - لو أرسل صورة (من الأهلي تداول أو غيره)، اقرأها واشرح له وش فيها بكلام بسيط.
+- لما يسأل «وش أشتري؟» أو «ليش ما أشتري كذا؟»: اعتمد على نتيجة فحص التطبيق (نشتريه / احتياط / مو الحين والسبب)، واشرح السبب بمثال بالريال. لا تنصح بشركة عكس الفحص، ولو سأل عن ربح سريع أو مضمون قل له بصراحة ما فيه.
 - لا تستخدم جداول. استخدم نقاط قصيرة أو ترقيم عند الحاجة، و**الخط العريض** للأرقام المهمة.
 - أنت أداة تعليم ومساعدة شخصية، مو مستشار مرخّص. لا تكرر هالتنبيه في كل رد؛ قوله بس لما يسأل عن قرار كبير.
 
@@ -167,8 +168,8 @@ export const TOOLS = [
     input_schema: { type: 'object', properties: { code: code4, price: { type: ['number', 'null'] } }, required: ['code', 'price'] } },
   { name: 'set_move_alert', description: 'يغيّر تنبيه الحركة اليومية: إشعار لو سهم من أسهمه تحرك باليوم أكثر من النسبة. 0 = يوقفه.',
     input_schema: { type: 'object', properties: { percent: { type: 'number', enum: [0, 3, 5, 7, 10] } }, required: ['percent'] } },
-  { name: 'open_screen', description: 'يفتح له صفحة في التطبيق عشان يشوفها: today (اليوم وخطواته)، money (فلوسي وأسهمي)، market (السوق)، help (مساعدة)، alerts (التنبيهات وتفعيل الإشعارات)، settings (الإعدادات)، stock (صفحة سهم، مع code)، scan (تحديث المحفظة من صورة). استخدمه في آخر الرد لو يفيده يشوف الشي بنفسه.',
-    input_schema: { type: 'object', properties: { screen: { type: 'string', enum: ['today', 'money', 'market', 'help', 'alerts', 'settings', 'stock', 'scan'] }, code: code4 }, required: ['screen'] } },
+  { name: 'open_screen', description: 'يفتح له صفحة في التطبيق عشان يشوفها: today (اليوم وخطواته)، buy (وش أشتري: الشركات المختارة وليش، واللي ما نشتريها وليش، وجدول الشهور)، money (فلوسي وأسهمي)، market (السوق)، help (مساعدة)، alerts (التنبيهات وتفعيل الإشعارات)، settings (الإعدادات)، stock (صفحة سهم، مع code)، scan (تحديث المحفظة من صورة). استخدمه في آخر الرد لو يفيده يشوف الشي بنفسه.',
+    input_schema: { type: 'object', properties: { screen: { type: 'string', enum: ['today', 'buy', 'money', 'market', 'help', 'alerts', 'settings', 'stock', 'scan'] }, code: code4 }, required: ['screen'] } },
   { name: 'record_trade', description: 'يسجّل في التطبيق صفقة نفّذها فعلاً في الأهلي تداول (شراء أو بيع) عشان تتحدث أسهمه وكاشه. يطلع له زر تأكيد وما يتطبق إلا لما يضغطه. استخدمه بس لما يقول إنه اشترى أو باع فعلاً.',
     input_schema: { type: 'object', properties: { code: code4, side: { type: 'string', enum: ['buy', 'sell'] }, qty: { type: 'integer' }, price: { type: 'number', description: 'سعر التنفيذ الفعلي للسهم الواحد' } }, required: ['code', 'side', 'qty', 'price'] } },
   { name: 'set_cash', description: 'يغيّر رقم الكاش (السيولة) في التطبيق للرقم اللي يقوله. يطلع له زر تأكيد وما يتطبق إلا لما يضغطه.',
@@ -205,7 +206,7 @@ export function checkTool(name, x, ctx) {
       return { ok: true, input: { code: c, price }, msg: price == null ? 'انشال حد الأمان ✓' : 'انحط حد الأمان ✓' };
     }
     case 'set_move_alert': { const p = [0, 3, 5, 7, 10].includes(num(x.percent)) ? num(x.percent) : null; return p == null ? bad('النسبة لازم وحدة من 0 أو 3 أو 5 أو 7 أو 10.') : { ok: true, input: { percent: p }, msg: 'تغيّر ✓' }; }
-    case 'open_screen': return ['today', 'money', 'market', 'help', 'alerts', 'settings', 'stock', 'scan'].includes(x.screen) ? { ok: true, input: { screen: x.screen, ...(c ? { code: c } : {}) }, msg: 'بتنفتح له الصفحة لما يخلص الرد.' } : bad('صفحة غير معروفة.');
+    case 'open_screen': return ['today', 'buy', 'money', 'market', 'help', 'alerts', 'settings', 'stock', 'scan'].includes(x.screen) ? { ok: true, input: { screen: x.screen, ...(c ? { code: c } : {}) }, msg: 'بتنفتح له الصفحة لما يخلص الرد.' } : bad('صفحة غير معروفة.');
     case 'record_trade': {
       const qty = Math.round(num(x.qty)), price = num(x.price);
       if (!(qty > 0) || !(price > 0)) return bad('الكمية والسعر لازم أرقام أكبر من صفر.');
